@@ -13,5 +13,5 @@
     "types": ["vite/client", "node"],
     "ignoreDeprecations": "6.0"
   },
-  "include": ["apps", "packages", "index.ts", "vite.config.ts"]
+  "include": ["apps", "packages", "db", "index.ts", "vite.config.ts", "drizzle.config.ts"]
 }

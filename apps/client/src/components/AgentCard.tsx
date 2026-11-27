@@ -8,10 +8,12 @@ interface Props {
   card: CardView; index: number; height: number; width: number; theme: Theme; dark: boolean;
   selected: boolean; interactive: boolean; reducedMotion: boolean; gameId: string;
   selectionOrder?: number; accent: string;
+  revealDelay?: number;
+  selectedBy?: string[];
   onSelect: () => void;
 }
 
-export function AgentCard({ card, index, height, width, theme: t, dark, selected, selectionOrder, accent, interactive, reducedMotion, gameId, onSelect }: Props) {
+export function AgentCard({ card, index, height, width, theme: t, dark, selected, selectionOrder, accent, interactive, reducedMotion, gameId, onSelect, revealDelay = 0, selectedBy = [] }: Props) {
   const deal = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
   const flip = useRef(new Animated.Value(card.revealed ? 1 : 0)).current;
   const [hover, setHover] = useState(false);
@@ -24,9 +26,9 @@ export function AgentCard({ card, index, height, width, theme: t, dark, selected
   }, [gameId, reducedMotion, deal, index, native]);
   useEffect(() => {
     const animation = Animated.timing(flip, { toValue: card.revealed ? 1 : 0,
-      duration: reducedMotion ? 0 : 640, easing: Easing.inOut(Easing.cubic), useNativeDriver: native });
+      duration: reducedMotion ? 0 : 640, delay: card.revealed && !reducedMotion ? revealDelay : 0, easing: Easing.inOut(Easing.cubic), useNativeDriver: native });
     animation.start(); return () => animation.stop();
-  }, [card.revealed, reducedMotion, flip, native]);
+  }, [card.revealed, reducedMotion, flip, native, revealDelay]);
 
   const face = card.identity;
   const wash = face === 'red' ? t.redWash : face === 'blue' ? t.blueWash : face === 'neutral' ? t.neutralWash : face === 'assassin' ? t.assassin : t.card;
@@ -41,7 +43,7 @@ export function AgentCard({ card, index, height, width, theme: t, dark, selected
       { rotate: deal.interpolate({ inputRange: [0, 1], outputRange: [`${(index % 3 - 1) * 5}deg`, '0deg'] }) }] }}>
     <Pressable testID={`card-${card.word.toLowerCase()}`} onPress={onSelect} disabled={!interactive}
       onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
-      accessibilityRole="button" accessibilityLabel={`${card.word}${card.revealed ? `, revealed ${label.toLowerCase()}` : face ? `, ${label.toLowerCase()}` : ''}${selected ? `, selected ${selectionOrder}` : ''}`}
+      accessibilityRole="button" accessibilityLabel={`${card.word}${card.revealed ? `, revealed ${label.toLowerCase()}` : face ? `, ${label.toLowerCase()}` : ''}${selected ? `, selected ${selectionOrder}` : ''}${selectedBy.length && !card.revealed ? `, ${selectedBy.length} selected: ${selectedBy.join(', ')}` : ''}`}
       accessibilityState={{ selected, disabled: !interactive }}
       style={{ flex: 1, transform: [{ translateY: selected ? -5 : hover && interactive && !reducedMotion ? -3 : 0 }] }}>
       <Animated.View aria-hidden={card.revealed} accessibilityElementsHidden={card.revealed} importantForAccessibility={card.revealed ? 'no-hide-descendants' : 'auto'} style={[styles.face, { backgroundColor: wash, borderColor: selected ? accent : face ? faceInk + '55' : '#d3cebf',
@@ -52,7 +54,7 @@ export function AgentCard({ card, index, height, width, theme: t, dark, selected
           {face ? <Icon name={face === 'assassin' ? 'close' : face === 'neutral' ? 'shield' : 'key'} size={13} color={faceInk}/> : <View style={styles.tinyCross}><View style={{ width: 9, height: 1, backgroundColor: '#b1b0a0' }}/><View style={{ width: 1, height: 9, backgroundColor: '#b1b0a0', position: 'absolute' }}/></View>}
         </View>}
         <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65} style={[styles.word, { fontSize: wordSize, letterSpacing: compact ? 0 : 0.7, color: faceInk, marginTop: compact ? 0 : 3 }]}>{card.word}</Text>
-        {!compact && <View style={styles.cardBottom}><View style={{ height: 1, width: 15, backgroundColor: faceInk, opacity: 0.15 }}/><Text style={[styles.micro, { color: faceInk, opacity: face ? 0.8 : 0.38, fontSize: 8, letterSpacing: 1.1 }]}>{label}</Text><View style={{ height: 1, width: 15, backgroundColor: faceInk, opacity: 0.15 }}/></View>}
+        {selectedBy.length > 0 ? <View style={{ position: 'absolute', bottom: compact ? 5 : 10, left: 4, right: 4, alignItems: 'center' }}><Text numberOfLines={1} style={{ color: accent, fontFamily: fonts.sans, fontWeight: '600', fontSize: compact ? 7 : 10 }}>{selectedBy.length} · {selectedBy.join(', ')}</Text></View> : !compact && <View style={styles.cardBottom}><View style={{ height: 1, width: 15, backgroundColor: faceInk, opacity: 0.15 }}/><Text style={[styles.micro, { color: faceInk, opacity: face ? 0.8 : 0.38, fontSize: 8, letterSpacing: 1.1 }]}>{label}</Text><View style={{ height: 1, width: 15, backgroundColor: faceInk, opacity: 0.15 }}/></View>}
         {selected && <View style={[styles.selected, { backgroundColor: accent }]}><Text style={{ color: dark ? '#1c2422' : '#fff8e9', fontFamily: fonts.mono, fontSize: 11, fontWeight: '700' }}>{selectionOrder}</Text></View>}
         {compact && face && <View style={{ position: 'absolute', bottom: 5, width: 15, height: 2, backgroundColor: faceInk, opacity: 0.65 }}/>}
       </Animated.View>

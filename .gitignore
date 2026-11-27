@@ -2,6 +2,8 @@ node_modules/
 dist/
 .expo/
 .sites-runtime/
+.data/
+.vite/
 *.log
 .DS_Store
 .env*

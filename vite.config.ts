@@ -8,5 +8,6 @@ export default defineConfig({
     extensions: ['.web.tsx', '.tsx', '.web.ts', '.ts', '.web.js', '.js', '.json'],
   },
   define: { global: 'globalThis', __DEV__: JSON.stringify(process.env.NODE_ENV !== 'production'), 'process.env.EXPO_OS': '"web"' },
-  build: { outDir: 'dist' },
+  server: { proxy: { '/api': 'http://127.0.0.1:8787' } },
+  build: { outDir: 'dist/client' },
 });

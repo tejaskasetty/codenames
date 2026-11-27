@@ -1,24 +1,45 @@
 # Codenames · The Field Office
 
-A local, pass-and-play UI prototype with a premium tabletop / vintage espionage style. One React Native + TypeScript screen is shared by the Vite web entry and the Expo iOS/Android entry. Original geometric artwork and an independently assembled everyday-word pack are included.
+A connected multiplayer word game with premium tabletop materials and a vintage espionage style. The React Native + TypeScript interface is shared by the Vite web client and the Expo iOS/Android entry. Original geometric artwork, palettes and an independently assembled word pack are included.
 
-## Run locally
+## Play together on Wi-Fi
+
+Use Node 24 or newer (the local room store uses Node’s built-in SQLite).
 
 ```sh
-cd /Users/tejaskasetty/mind_palace/work/games
+cd /Users/tejaskasetty/mind_palace/work/games/codenames
 npm install
+npm run build
+npm run start:lan
+```
+
+Open the printed LAN address on every device connected to the same network. The host enters a name and chooses **Host game**. Share the generated six-character room code. Other players open the same address, enter their own names and that code, and choose **Join game**. Codes identify rooms on that server; everyone must use the same server address.
+
+Each player chooses Red or Blue and locks in. They may unlock and change sides before the match starts. The host chooses a best-of format (1, 3, 5, 7 or a custom odd number through 99) and starts once everyone has locked in and both teams have at least two players.
+
+Teams remain fixed throughout the match. Before every round, players choose their own roles or shuffle roles within their own team. Each team needs exactly one spymaster and at least one operative. Everyone locks their role, then the host starts the round. Only the assigned spymasters receive the hidden key; only active-team operatives may guess.
+
+Spymasters send a one-word clue and a count. Operatives can select multiple tiles up to their available guesses. Every operative has their own selection, shared live with teammates. Cards show how many people selected them and their names; the team panel lists each player’s choices. Number badges show your reveal order. Confirm reveals your own selection, not every teammate’s nominations. Confirm to reveal the contacts in order. A bystander, opposing agent or assassin stops the queue immediately; unprocessed contacts remain concealed and spend no guesses.
+
+**Cumulative guesses:** new clue count + that team’s unused guesses from earlier turns, with no extra +1. Every revealed contact spends one guess. Unused guesses are banked when the turn ends, including after a wrong contact. Both banks reset for each new round.
+
+Each finished round adds one win to the match tally. The next round retains the teams and score, reopens role selection, deals fresh words and alternates the starting team. The first team to a majority wins the match. The host can then open a new match in the same room, clearing the tally and allowing teams to change again.
+
+The server persists rooms in `.data/rooms.sqlite`. Rooms expire 24 hours after creation. Browser refresh reconnects the same player using a per-tab session token; separate tabs/devices have separate players. Keep the player’s tab/session to reconnect after a match has started. New players join only while the room is in its pre-match lobby.
+
+## Development
+
+```sh
 npm run dev
 ```
 
-Open the printed localhost URL. `npm run dev -- --port 5173` selects a port. Other devices on the same Wi-Fi can open the printed Network URL, but **each device has its own independent game**. No multiplayer server is implemented.
+This starts the room service on port 8787 and the Vite UI with an API proxy. Open the Vite address printed in the terminal. `npm run dev:web -- --port 5173` and `npm run server:dev` can run separately. Change the room-service port with `FIELD_OFFICE_PORT` and its database path with `FIELD_OFFICE_DB`.
 
-Before play, add people to Red and Blue teams and choose their roles. Each team needs exactly one spymaster and at least one operative. Names can be moved, reassigned or removed before starting. **Try sample teams** fills a clearly labeled test roster for quick exploration. Team setup is local to the device; other browsers do not join this table.
+## Hosted play
 
-Start the mission, then pass the device to the first spymaster to give a clue. Operatives can select several unrevealed tiles, up to their available guesses. Numbered badges show reveal order. Confirm the selection to reveal contacts one at a time; a bystander, opposing agent, or assassin stops the queue immediately. Unprocessed selections remain concealed and do not spend guesses.
+The cloud build uses the same room API and rules with a managed D1 database. A shared code connects independent devices opening the same hosted site. The hosted entry is accessible to anyone with its link; a room code is still required to join a lobby. Local Wi-Fi play does not depend on cloud access.
 
-**Cumulative guesses:** each team receives its new clue count plus its own unused guesses from earlier turns, with no extra +1. Every revealed contact spends one guess. Any unused balance is banked when the turn ends, including after a wrong contact. The clue panel shows the breakdown. A rematch deals a fresh board, alternates the starter, preserves teams and resets both banks.
-
-**New game** begins from clue entry with the existing roster. **View teams** lets you return to setup; starting again deals a fresh board. The game is held in memory; reloading returns to setup. Theme preference and roster are saved in the browser when storage is available. Help includes reduced-motion controls and a field manual.
+`.openai/hosting.json` identifies the existing Site and the `DB` D1 binding. `npm run build` produces `dist/client/` and an ESM Worker at `dist/server/index.js`, with the client assets embedded. Database schema changes are authored in `db/schema.ts` and generated with `npm run db:generate`; commit the `drizzle/` SQL and metadata. The hosting pipeline applies those migrations. A static-only host cannot serve this multiplayer API.
 
 ## Expo / native development
 
@@ -28,33 +49,31 @@ npm run ios
 npm run android
 ```
 
-The shared entry is `index.ts`, and configuration is in `app.json`. Use a compatible Expo Go client or native development build. The web prototype is browser-tested; native bundle checks do not replace testing on iPhone and Android hardware. There are no app-store packages or native release builds yet.
+Set `EXPO_PUBLIC_ROOM_SERVER` to the shared room server’s full HTTP/HTTPS address, or enter it on the native host/join screen. On a physical phone, localhost points to that phone: use the computer’s LAN address or the hosted site instead. The app shares the rules, connected client, UI, themes and vector artwork with web. iOS and Android export checks pass; hardware testing and store packaging remain separate release work.
 
-## Checks and web build
+## Checks
 
 ```sh
 npm test
 npm run typecheck
 npm run build
-npm run preview
 ```
 
-The static build is `dist/`. It can be served by any static host. Vite resolves React Native to React Native Web. Original vector drawings use a small browser/native SVG backend with the same paths; Metro uses react-native-svg on mobile.
+Tests cover banked guesses, ordered selections, host permissions, team/role locks, match tallies, majority wins, redacted views, independent player sessions, retries, concurrent changes and SQLite restart persistence.
 
 ## Structure
 
 ```text
-apps/client/App.tsx                   shared game screen and local UI state
-apps/client/src/components/           tactile cards and original SVG artwork
-apps/client/src/theme/                shared light/dark tokens and web enhancement
-packages/games/codenames/engine/      pure rules, role projections, rule tests
-packages/games/codenames/wordpacks/   independently assembled word pack
-packages/multiplayer/session.ts       session interface and in-memory local adapter
-packages/platform/lobby.ts            roster validation and team readiness
-docs/architecture.md                  boundaries and future multiplayer plan
-design/                              palettes, editable SVG art, UI captures, design notes
+apps/client/                         shared React Native UI and Vite entry
+apps/server/                         HTTP API, SQLite LAN server, D1 Worker
+packages/games/codenames/engine/      pure game rules and role projections
+packages/games/codenames/wordpacks/   original word pack
+packages/multiplayer/room.ts          pure rooms, permissions and match lifecycle
+packages/multiplayer/client.ts        shared HTTP polling client and reconnect
+packages/multiplayer/session.ts       legacy local adapter retained for tests
+packages/platform/                   legacy local roster helpers/tests
+db/ and drizzle/                     schema and versioned migrations
+design/                              saved palettes, art, mockups and motion notes
 ```
 
-No official Codenames word lists, artwork, or logos are included. This prototype is an independent interaction study and is not affiliated with the commercial game.
-
-Both themes, reusable color tokens, original illustrations, desktop/mobile mockups, and the motion/layout specifications are saved in `design/`. Regenerate the palette and vector exports with `node design/export-assets.mjs`.
+No official Codenames word lists, artwork or logos are bundled. The prototype is an independent interaction study. Regenerate the saved palette and vector exports with `node design/export-assets.mjs`; browser mockups are preserved.

@@ -17,7 +17,7 @@ Revealed cards use consistent red `#A5483A`, blue `#3A6175`, bystander `#B3A382`
 
 ## Saved mockups
 
-`mockups/revision-2/` contains the current lobby and multi-selection flow, including aligned clue tickets and cumulative guess counts. The original six captures at `mockups/` are preserved as the first design study (the seeded ORBIT · 2 table). Names identify viewport/theme/role or interaction. The desktop capture viewport is 1440 × 1050; phone captures use 390 × 844. Captures reflect those viewports; the live screen can scroll.
+`mockups/revision-3/` contains the connected host/join, room code, locked teams, round roles, ordered contact selections and shared match tally. `mockups/revision-2/` preserves the earlier local lobby and multi-selection flow, including aligned clue tickets and cumulative guess counts. The original six captures at `mockups/` are preserved as the first design study (the seeded ORBIT · 2 table). Names identify viewport/theme/role or interaction. The final shared-selection desktop captures use 1440 × 1050; phone captures use 390 × 844. Some lobby and round-flow references use the available browser window or a full scrolling capture. Captures reflect those viewports; the live screen can scroll.
 
 These are visual references. The interactive source remains authoritative for game rules, animation and responsive behavior. Refresh captures when the design changes.
 
@@ -54,9 +54,9 @@ The web font stylesheet is a progressive enhancement from Google Fonts; system f
 
 ## Team setup and selection
 
-The lobby uses the same paper, team washes, serif headings and original marks as the board. It includes name entry, explicit team/role choices, readiness checks and editable rosters. The game starts only when each side has a spymaster and an operative. The local-only joining model is stated beneath the start controls.
+The connected entry separates hosting from joining by code. The lobby uses the same paper, team washes, serif headings and original marks as the board. Each person controls their own team choice and lock. The host controls the best-of format and starts the match. Teams then remain fixed, while every round reopens role selection and team shuffling. A shared tally tracks round wins and the majority needed for the match. Assigned roles replace the former authority-changing view switch; only spymasters receive the key.
 
-Numbered selection badges and the ordered contact list show the reveal sequence. Selection is capped at the actual guess balance. The primary action confirms all selected contacts; a wrong reveal ends the queue. Touch layouts have a confirmation dock. Numeric available/total counts and a new-clue-plus-carried-over breakdown replace the fixed decorative pips.
+Cards also show a team nomination count and selector names. On narrow cards names can truncate; the team-selection panel keeps the full names and per-player choices readable. Each operative controls their own selection. Numbered selection badges and the ordered contact list show that player’s reveal sequence. Selection is capped at the actual guess balance. The primary action confirms all selected contacts; a wrong reveal ends the queue. Touch layouts have a confirmation dock. Numeric available/total counts and a new-clue-plus-carried-over breakdown replace the fixed decorative pips.
 
 ## Regenerate exports
 

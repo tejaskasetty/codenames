@@ -1,0 +1,36 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { RoomState } from '../../packages/multiplayer/room';
+import type { RoomStore } from './store';
+
+export class SqliteRoomStore implements RoomStore {
+  private db: DatabaseSync;
+  constructor(filename: string, migrationDirectory: string) {
+    if (filename !== ':memory:') mkdirSync(dirname(filename), { recursive: true });
+    this.db = new DatabaseSync(filename);
+    this.db.exec('PRAGMA journal_mode = WAL; CREATE TABLE IF NOT EXISTS field_migrations (name TEXT PRIMARY KEY);');
+    for (const file of readdirSync(migrationDirectory).filter(name => name.endsWith('.sql')).sort()) {
+      if (this.db.prepare('SELECT name FROM field_migrations WHERE name = ?').get(file)) continue;
+      this.db.exec('BEGIN');
+      try {
+        this.db.exec(readFileSync(join(migrationDirectory, file), 'utf8'));
+        this.db.prepare('INSERT INTO field_migrations (name) VALUES (?)').run(file);
+        this.db.exec('COMMIT');
+      } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    }
+  }
+  async get(code: string) {
+    const row = this.db.prepare('SELECT state FROM rooms WHERE code = ?').get(code) as { state: string } | undefined;
+    return row ? JSON.parse(row.state) as RoomState : null;
+  }
+  async insert(room: RoomState) {
+    return this.db.prepare('INSERT OR IGNORE INTO rooms (code, state, revision, expires_at, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(room.code, JSON.stringify(room), room.revision, room.expiresAt, room.createdAt).changes === 1;
+  }
+  async save(room: RoomState, revision: number) {
+    return this.db.prepare('UPDATE rooms SET state = ?, revision = ? WHERE code = ? AND revision = ?')
+      .run(JSON.stringify(room), room.revision, room.code, revision).changes === 1;
+  }
+  close() { this.db.close(); }
+}

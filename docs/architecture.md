@@ -1,39 +1,51 @@
-# Architecture and multiplayer handoff
+# Architecture and multiplayer
 
-## Implemented
+## Boundaries
 
-- React Native UI rendered on the web through React Native Web, with an Expo entry for iOS/Android.
-- Shared light/dark tokens, reactive layouts, touch/mouse controls, and keyboard-operable buttons.
-- Pure TypeScript rules: 9 starting-team agents, 8 opposing agents, 7 bystanders, 1 assassin; clue count plus that team's accumulated unused guesses, with no extra +1; turn changes; either team's final-agent victory; assassin loss; rematch.
-- A session interface and a local in-memory implementation. The UI renders `GameView`, not canonical `GameState`.
-- `projectGame` removes hidden identities from operative render models. Finished games disclose the key for inspection.
-- Original inline vector artwork and a separately maintained word pack. No image or font downloads are required for the game rules or native UI.
+The Expo entry and Vite entry render the same React Native TypeScript interface. The UI talks to `RoomClient`, a platform-independent HTTP client. The server owns canonical room and game state. Pure modules in `packages/games/codenames/engine/game.ts` and `packages/multiplayer/room.ts` contain rules and permissions without importing UI, database or networking code.
 
-Team setup precedes every initial mission. Pure roster helpers enforce unique names, one spymaster per team and at least one operative per team. The local roster is retained across rematches and, where storage is available, browser reloads. A new mission begins with a fresh shuffle and clue entry. Rematches alternate the starter and clear both guess banks. `createOpeningGame` remains a deterministic fixture for rule tests, rather than an automatic opening in the UI.
+`apps/server/api.ts` serves the same protocol for the Node LAN server and cloud Worker. A `RoomStore` interface isolates persistence: SQLite on the host computer, D1 in the cloud, and memory in tests. Both persistent stores use the versioned schema in `drizzle/`. The local server applies migrations at startup; the hosting pipeline applies cloud migrations. Request handlers never create migration-owned tables.
 
-`guessBank` keeps independent Red/Blue balances. Sending a clue drains that team's bank into `guessesRemaining` and records the carried portion in the clue. Each reveal consumes one guess. Ending the turn, voluntarily or through a wrong contact, stores the unspent balance. Opponent turns cannot spend or overwrite the other team's bank. `guessAllowance` records the current turn's total for display.
+The production Worker bundles the Vite client assets alongside the API. This avoids requiring separate static and API deployments or exposing a room service on another origin. Native clients use a configured full server address.
 
-Selections are an ordered UI array and spend nothing. `validateSelection` enforces the role, phase, distinct unrevealed contacts and current allowance before a queue starts. The UI dispatches each guess separately so physical flips can finish between contacts. The queue checks the original turn before every action and stops at a turn change or mission result. Cancellation clears its timer and invalidates the queue generation, preventing a delayed action from affecting a rematch or another team. Selections, modal state, theme and motion preferences remain outside the rules engine.
+## Match lifecycle
 
-## Local privacy boundary
+`lobby → roles → playing → between-rounds → roles` repeats until a team reaches the majority, then `complete → lobby` starts a new match in the same room.
 
-This is a trusted single-device prototype. Both teams' identities exist in local memory. The roster and spymaster switch provide local setup/privacy, not authentication or a security boundary. Operatives cannot use the UI to guess from spymaster mode. Clue spelling/count and exact unrevealed-word restrictions are validated; whether a clue is semantically legal is decided by players.
+The server generates six-character room codes using cryptographic randomness. Codes are scoped to a room service, not a global discovery network. A room expires 24 hours after creation; expiration denies subsequent access. Expired data is not automatically purged from the database.
 
-Do not deploy this local adapter as a competitive network game's source of truth. Merely hiding identities with styles would expose the key. The future authoritative server must own all identities and send only authorized projections.
+Joining is available only in the lobby. A player may edit only their own team and must unlock it before changing. The host chooses the odd best-of format and starts after all players lock in, with at least two on each team. Team membership remains fixed until the completed match is reset.
 
-## Planned LAN / cloud implementation — not built
+Every round begins with role selection. Players choose their own role, or shuffle their own team’s roles, then confirm readiness. Exactly one spymaster per team and everyone’s readiness are required. The host alone starts the round. Fresh boards alternate the starting team and reset both guess banks. Round results are recorded once, update the shared tally, and end a match as soon as one side has a majority. The host alone advances rounds or resets a completed match.
 
-1. Implement a server-backed `GameSession` using the same rules and view types. Keep room/connection logic out of the game screen.
-2. Authenticate each participant and assign team/role on the server. Derive authorization from the connection, never from client-supplied role or team fields.
-3. Validate every `ClientCommand` against a game revision, deduplicate command IDs, and reject stale/unauthorized actions. Use cryptographic shuffling for competitive games.
-4. Broadcast redacted operative projections and full spymaster projections only to the authorized clients. Treat rematch as a server command too.
-5. Add rooms, host/join, reconnect snapshots, player presence and readiness. The same service can listen on a LAN address or behind HTTPS/WSS in the cloud.
-6. Add invitations/QR codes after room hosting exists. A Vite network preview is not a synchronized LAN game.
+## Authorization and hidden information
 
-No sockets, cloud storage, accounts, room codes, QR invitations, online presence, or background servers are simulated in the UI.
+Creating or joining a room issues a separate random 256-bit bearer token. Only its SHA-256 hash is persisted on the server. The token identifies the player; client-supplied actor, team or role fields cannot authorize an action. A room code lets a new player join a lobby, but is not an existing player’s authentication token.
 
-## Motion and presentation
+`projectRoom` removes token hashes and command deduplication records. `projectGame` sends unrevealed identities only to the assigned spymaster; operative snapshots omit the secret key. The UI’s show/hide-key control is an additional privacy curtain for a spymaster’s own device. Finished rounds disclose the board for inspection.
 
-Cards deal with staggered eased motion, lift on selection, and rotate around their vertical axes on reveal. Artwork is original geometric SVG. The UI respects the system's reduced-motion preference and exposes a session override. A rematch mounts a new board to replay the deal. Native components and Animated are used rather than web-only card components.
+Only the active team’s spymaster may send clues and only its operatives may reveal or end a turn. Host-only and phase checks happen server-side. Do not replace these projections or permissions with hidden styles or client-provided roles.
 
-The web stylesheet adds paper grain, focus rings and progressive hover effects. System fonts provide offline fallbacks. Browser-only APIs are platform guarded. Native fonts use platform families. Native apps still need device QA, safe-area/keyboard review, haptics, and packaging before release.
+Browser credentials use per-tab session storage, allowing several independent players in separate tabs while a reload reconnects the same player. The native client currently retains credentials in memory. No accounts, identity recovery, host transfer, late join during play or true online-presence tracking are implemented.
+
+## Synchronization and concurrency
+
+Clients poll their own authorized projection every second, backing off to eight seconds during connection failures. Controls pause until reconnected. Polling works on LAN and cloud without a simulated socket indicator. A lower-revision snapshot cannot replace newer state in the client.
+
+Commands carry a revision and unique ID. A compare-and-swap write prevents two mutations from overwriting each other. The server deduplicates the last 100 scoped player command IDs before checking revisions, making a retry after a lost response safe. Global and game commands reject stale revisions and return the current authorized snapshot. Absolute personal team/role choices can safely rebase against unrelated changes; permissions and phase are revalidated on each retry.
+
+Each operative’s selections are stored independently in the room and spend no guesses. The server projects these nominations only to the player’s own team, including its spymaster. Cards and the team panel show counts and names. Absolute selection updates safely rebase during concurrent teammate choices; every update revalidates role, turn, unrevealed tiles and the current budget. Clearing changes only the actor’s choices. Reveals prune invalid choices across the team; a turn/round change clears them. Confirmation reveals only the confirming player’s numbered selection. A confirmed ordered batch is validated against the canonical allowance and resolved atomically on the server. Processing stops at the first wrong contact, turn change or result. `lastReveal` lets all clients animate the actual revealed contacts in order; animation does not dispatch delayed game actions. Multiple operatives submitting at the same revision cannot both spend the same allowance.
+
+## Game rules
+
+The board has 9 agents for the starting team, 8 for the opponent, 7 bystanders and 1 assassin. Pure rules validate clue spelling/count and exact unrevealed-word restrictions. Players adjudicate semantic clue legality.
+
+Each team’s budget is its new clue count plus its own unused bank, without an extra +1. Each reveal consumes one. Ending a turn voluntarily or through a wrong contact banks the balance. The opposing team cannot spend or overwrite it. `guessAllowance` and `clue.carriedGuesses` support the UI breakdown. New rounds reset the banks.
+
+## Presentation and verification
+
+Cards deal with staggered physical movement, lift on selection and flip on reveal. The final result waits for the reveal animation. System reduced motion and a manual override remove movement. Selection, key curtain, modal, theme and motion state are outside canonical rules.
+
+The layout adapts from a desktop table/sidebar to a five-column mobile board with clue strip and a confirmation dock. Light/dark palettes, original SVG artwork and revisioned browser captures live in `design/`. Native and browser SVG renderers share the same original paths.
+
+Automated coverage includes game rules, room permissions, match scoring, role rotation, independent API sessions, stale requests, deduplication, concurrent personal changes and SQLite persistence after restart. Web build and iOS/Android exports verify compilation; native hardware QA and release packaging remain future work.
