@@ -1,0 +1,43 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import { RoomClient, type StorageLike } from './client';
+import { createApi } from '../../apps/server/api';
+import { MemoryRoomStore } from '../../apps/server/store';
+
+test('native async storage restores the same player and room after an app restart', async context => {
+  const api = createApi(new MemoryRoomStore());
+  context.mock.method(globalThis, 'fetch', (input: string, init?: RequestInit) => api(new Request(input, init)));
+  let saved: string | null = null;
+  const storage: StorageLike = { getItem: async () => saved, setItem: async (_key, value) => { saved = value; }, removeItem: async () => { saved = null; } };
+  const first = new RoomClient({ storage, serverUrl: 'http://192.168.1.3:8787', allowRelative: false });
+  let second: RoomClient | undefined;
+  try {
+    await first.connect('Native host');
+    const room = first.getSnapshot().room!;
+    assert.ok(saved); first.dispose();
+    second = new RoomClient({ storage, allowRelative: false });
+    await second.resume();
+    assert.equal(second.getSnapshot().room!.code, room.code);
+    assert.equal(second.getSnapshot().room!.youId, room.youId);
+    assert.equal(second.getSnapshot().room!.players.length, 1);
+    assert.equal(second.getSnapshot().serverUrl, 'http://192.168.1.3:8787');
+    await second.disconnect(); assert.equal(saved, null);
+  } finally { first.dispose(); second?.dispose(); }
+});
+
+test('disconnect during a secure-store write cannot resurrect a player session', async context => {
+  const api = createApi(new MemoryRoomStore());
+  context.mock.method(globalThis, 'fetch', (input: string, init?: RequestInit) => api(new Request(input, init)));
+  let saved: string | null = null;
+  let releaseWrite!: () => void;
+  let startedWrite!: () => void;
+  const writing = new Promise<void>(resolve => { startedWrite = resolve; });
+  const storage: StorageLike = { getItem: async () => null, setItem: async (_key, value) => { startedWrite(); await new Promise<void>(resolve => { releaseWrite = resolve; }); saved = value; }, removeItem: async () => { saved = null; } };
+  const client = new RoomClient({ storage, serverUrl: 'http://192.168.1.3:8787', allowRelative: false });
+  try {
+    const connecting = client.connect('Native host'); await writing;
+    const disconnected = client.disconnect(); releaseWrite();
+    await Promise.all([connecting, disconnected]);
+    assert.equal(saved, null); assert.equal(client.getSnapshot().room, null); assert.equal(client.getSnapshot().resumable, false);
+  } finally { client.dispose(); }
+});

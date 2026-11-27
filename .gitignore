@@ -8,3 +8,14 @@ dist/
 .DS_Store
 .env*
 !.env.example
+
+# Generated phone projects and local build artifacts
+/android/
+/ios/
+/builds/
+/.native-tools/
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+credentials.json

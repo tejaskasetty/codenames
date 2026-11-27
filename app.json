@@ -5,8 +5,55 @@
     "version": "0.1.0",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
-    "ios": { "supportsTablet": true, "bundleIdentifier": "com.fieldoffice.prototype" },
-    "android": { "package": "com.fieldoffice.prototype" },
-    "web": { "name": "Codenames — The Field Office" }
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.fieldoffice.prototype",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Connect to your host\u2019s Codenames room on the same Wi-Fi network.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        },
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.fieldoffice.prototype",
+      "versionCode": 1,
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.ACCESS_LOCAL_NETWORK"
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/native/adaptive-icon.png",
+        "backgroundColor": "#EEEBE3"
+      },
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
+    },
+    "web": {
+      "name": "Codenames \u2014 The Field Office"
+    },
+    "scheme": "fieldoffice",
+    "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "compileSdkVersion": 37,
+            "targetSdkVersion": 37,
+            "buildToolsVersion": "37.0.0",
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      "expo-secure-store",
+      "expo-system-ui"
+    ],
+    "icon": "./assets/native/icon.png"
   }
 }

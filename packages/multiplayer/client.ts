@@ -1,7 +1,11 @@
 import type { RoomCommand, RoomView } from './room';
 
 export interface Credentials { code: string; playerId: string; token: string }
-interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
+export interface StorageLike {
+  getItem(key: string): string | null | Promise<string | null>;
+  setItem(key: string, value: string): void | Promise<void>;
+  removeItem(key: string): void | Promise<void>;
+}
 export interface ConnectionState {
   room: RoomView | null; busy: boolean; status: 'idle' | 'connecting' | 'connected' | 'reconnecting';
   error: string; serverUrl: string; resumable: boolean;
@@ -18,15 +22,27 @@ export class RoomClient {
   private failures = 0;
   private storage: StorageLike | null;
   private allowRelative: boolean;
+  private restoring: Promise<void> = Promise.resolve();
+  private persisting: Promise<void> = Promise.resolve();
+  private credentialsVersion = 0;
   constructor(options: { serverUrl?: string; storage?: StorageLike | null; allowRelative?: boolean } = {}) {
     this.storage = options.storage || null; this.allowRelative = options.allowRelative ?? true;
     this.state = { room: null, busy: false, status: 'idle', error: '', serverUrl: options.serverUrl || '', resumable: false };
     try {
-      const saved = JSON.parse(this.storage?.getItem(STORAGE_KEY) || 'null');
+      const raw = this.storage?.getItem(STORAGE_KEY);
+      if (typeof raw === 'string') this.restore(raw);
+      else if (raw) {
+        const version = this.credentialsVersion;
+        this.restoring = raw.then(value => { if (version === this.credentialsVersion) this.restore(value); }).catch(() => {});
+      }
+    } catch { /* No recoverable player session. */ }
+  }
+  private restore(raw: string | null) {
+    try {
+      const saved = JSON.parse(raw || 'null');
       if (saved && /^[A-Z2-9]{6}$/.test(saved.code) && /^[a-f0-9]{64}$/.test(saved.token) && typeof saved.playerId === 'string') {
         this.credentials = { code: saved.code, token: saved.token, playerId: saved.playerId };
-        this.state.serverUrl = typeof saved.serverUrl === 'string' ? saved.serverUrl : this.state.serverUrl;
-        this.state.resumable = true;
+        this.update({ serverUrl: typeof saved.serverUrl === 'string' ? saved.serverUrl : this.state.serverUrl, resumable: true });
       }
     } catch { /* No recoverable player session. */ }
   }
@@ -62,8 +78,15 @@ export class RoomClient {
       return data;
     } finally { clearTimeout(timeout); }
   }
+  private persist(value: string | null) {
+    this.persisting = this.persisting.then(async () => {
+      if (value === null) await this.storage?.removeItem(STORAGE_KEY);
+      else await this.storage?.setItem(STORAGE_KEY, value);
+    }).catch(() => { /* Player stays connected in memory if secure storage is unavailable. */ });
+    return this.persisting;
+  }
   private remember() {
-    try { this.storage?.setItem(STORAGE_KEY, JSON.stringify({ ...this.credentials, serverUrl: this.state.serverUrl })); } catch { /* Player stays connected in memory. */ }
+    return this.persist(JSON.stringify({ ...this.credentials, serverUrl: this.state.serverUrl }));
   }
   private schedule() {
     clearTimeout(this.timer);
@@ -84,9 +107,11 @@ export class RoomClient {
       this.failures++; this.update({ status: 'reconnecting', error: 'Connection interrupted. Reconnecting to the room…' });
     } finally { if (generation === this.generation) this.schedule(); }
   };
-  resume = async (inviteCode?: string) => { if (!this.credentials || (inviteCode && this.credentials.code !== inviteCode)) return; this.update({ status: 'connecting', error: '' }); await this.refresh(); };
+  resume = async (inviteCode?: string) => { await this.restoring; if (!this.credentials || (inviteCode && this.credentials.code !== inviteCode)) return; this.update({ status: 'connecting', error: '' }); await this.refresh(); };
   connect = async (name: string, code?: string) => {
+    await this.restoring;
     if (this.state.busy) return;
+    this.credentialsVersion++;
     const generation = ++this.generation; clearTimeout(this.timer);
     this.update({ busy: true, status: 'connecting', error: '' });
     try {
@@ -94,7 +119,9 @@ export class RoomClient {
       if (code !== undefined && !/^[A-Z2-9]{6}$/.test(normalized || '')) throw new Error('Enter the six-character room code.');
       const data = await this.request(code === undefined ? '/api/rooms' : `/api/rooms/${normalized}/join`, { method: 'POST', body: JSON.stringify({ name }) });
       if (generation !== this.generation) return;
-      this.credentials = data.credentials; this.remember(); this.accept(data.room); this.update({ error: '' }); this.schedule();
+      this.credentials = data.credentials; await this.remember();
+      if (generation !== this.generation) return;
+      this.accept(data.room); this.update({ error: '' }); this.schedule();
     } catch (error) { if (generation === this.generation) this.update({ status: 'idle', error: error instanceof Error ? error.message : 'Could not connect.' }); }
     finally { if (generation === this.generation) this.update({ busy: false }); }
   };
@@ -120,6 +147,6 @@ export class RoomClient {
   };
   clearError = () => this.update({ error: '' });
   suspend = () => { this.generation++; clearTimeout(this.timer); this.update({ room: null, status: 'idle', busy: false, error: '', resumable: !!this.credentials }); };
-  disconnect = () => { this.generation++; clearTimeout(this.timer); this.credentials = null; try { this.storage?.removeItem(STORAGE_KEY); } catch {} this.update({ room: null, status: 'idle', busy: false, resumable: false, error: '' }); };
+  disconnect = () => { this.generation++; this.credentialsVersion++; clearTimeout(this.timer); this.credentials = null; this.update({ room: null, status: 'idle', busy: false, resumable: false, error: '' }); return this.persist(null); };
   dispose = () => { this.generation++; clearTimeout(this.timer); };
 }

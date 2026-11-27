@@ -8,33 +8,43 @@
     "build": "tsc --noEmit && vite build && node scripts/build-server.mjs",
     "preview": "vite preview --host 0.0.0.0",
     "start": "expo start",
-    "ios": "expo start --ios",
-    "android": "expo start --android",
+    "ios": "expo run:ios",
+    "android": "expo run:android",
     "test": "tsx --test packages/games/codenames/engine/*.test.ts packages/platform/*.test.ts packages/multiplayer/*.test.ts apps/server/*.test.ts",
     "typecheck": "tsc --noEmit",
     "dev:web": "vite --host 0.0.0.0",
     "server:dev": "tsx watch apps/server/local.ts",
     "start:lan": "tsx apps/server/local.ts",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "native:assets": "node scripts/native-assets.mjs",
+    "native:generate": "node scripts/native-assets.mjs && expo prebuild --no-install",
+    "build:android": "node scripts/build-android.mjs",
+    "build:ios": "node scripts/build-ios.mjs",
+    "native:export": "expo export --platform ios --platform android --output-dir builds/native-js"
   },
   "dependencies": {
+    "drizzle-orm": "^0.45.4",
     "expo": "~58.1.0",
+    "expo-build-properties": "^58.0.12",
+    "expo-secure-store": "^58.0.3",
+    "expo-system-ui": "^58.0.7",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.1",
-    "react-native-web": "^0.21.2",
-    "react-native-svg": "^15.15.1",
-    "drizzle-orm": "^0.45.4"
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-svg": "15.16.0",
+    "react-native-web": "^0.21.2"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/react": "~19.3.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.0.0",
+    "drizzle-kit": "^0.31.11",
+    "esbuild": "^0.28.2",
+    "sharp": "^0.35.5",
     "tsx": "^4.20.6",
     "typescript": "~6.0.3",
-    "vite": "^7.3.0",
-    "drizzle-kit": "^0.31.11",
-    "esbuild": "^0.28.2"
+    "vite": "^7.3.0"
   }
 }
