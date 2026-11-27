@@ -1,0 +1,71 @@
+# Phone builds and testing
+
+The Android and iOS apps use the same React Native game screens, pure rules and connected room client as web. The phone app connects to a room server; it does not run the Node room server inside the phone.
+
+## Android test APK
+
+The local builder produces `builds/android/field-office-android-arm64-v8a-preview.apk`. It is a standalone client with the JavaScript bundled, signed with the generated Android debug key for internal testing. It runs on Android 7/API 24 or newer on ARM64 phones. A Play Store release requires production signing instead.
+
+```sh
+npm ci
+npm run build:android
+```
+
+The builder uses JDK 21 and an Android SDK. On this Mac those are `/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home` and `~/Library/Android/sdk`. Override `JAVA_HOME` and `ANDROID_HOME` on other machines. Required SDK packages are platform-tools, `platforms;android-37.0`, `build-tools;37.0.0`, `ndk;27.1.12297006` and `cmake;3.22.1`. Google SDK licenses must be accepted before building.
+
+`FIELD_OFFICE_ANDROID_ABIS` defaults to `arm64-v8a`. Set it to a comma-separated list such as `arm64-v8a,x86_64` to include another supported architecture. The resulting filename includes the architecture list. Build scripts reuse generated projects and Gradle caches; `npm run native:generate` regenerates both platforms.
+
+Transfer the APK to your Android phone and install it through the phone’s normal package installer. Open The Field Office, enter the room server address, and host or join a room. On Android 17+, a local server triggers the Nearby devices/Local network permission request before connecting. Denying it produces an actionable message.
+
+The local `FieldOffice_API37` Pixel 7 emulator has the test APK installed. Start it with `npm run android:emulator`. This uses software graphics because the default host graphics renderer caused whole-display blinking on this Mac. It does not change the game’s polling or card animations. `FIELD_OFFICE_ANDROID_AVD` can select another existing AVD. Emulator startup success does not replace hands-on device testing.
+
+## iPhone project
+
+The generated project is `ios/TheFieldOffice.xcodeproj`. The source archive in `builds/ios/field-office-ios-source.zip` includes this project and the shared source/dependency lockfile, excluding credentials, room data and dependencies. It is source code, not an installable IPA.
+
+This Mac currently has Command Line Tools but no full Xcode installation. It cannot compile or sign an iPhone application until Xcode is installed and an Apple signing team is selected. Local device testing can use Xcode’s Personal Team where Apple permits; distribution through TestFlight or to other devices needs the corresponding Apple Developer credentials.
+
+For the requested standalone physical-iPhone app, install full Xcode, open it once to finish its setup, connect the iPhone, and select your Apple signing team. Then run:
+
+```sh
+npm ci
+npm run build:ios:device
+```
+
+Choose the connected iPhone when prompted. This uses the Release configuration, embeds the game JavaScript, and installs a signed app that runs without Metro or Expo Go. It keeps the build output in `builds/ios/device`. Apple signing must be configured locally; no Apple credentials are stored in this repository.
+
+For a simulator build after installing Xcode and CocoaPods:
+
+```sh
+npm ci
+npm run build:ios
+```
+
+This builds an unsigned **iOS Simulator** `.app` at `builds/ios/field-office-simulator.app`. It does not install on a physical iPhone. For a real iPhone, open `ios/TheFieldOffice.xcworkspace` after `pod install`, select your Apple team under Signing & Capabilities, select the connected iPhone, and run/build through Xcode. Device installation may require Developer Mode on the iPhone.
+
+`npm run package:ios` packages the committed source and generated iOS project into the source ZIP. Uncommitted edits, dependencies, local signing settings, room data and credentials are excluded. Its `BUILD-SOURCE.json` identifies the source revision. It remains source code, not an IPA.
+
+The checked-in `eas.json` contains internal APK, iOS Simulator and production build profiles if you later choose Expo Build. Nothing invokes a cloud build automatically. Expo/Apple authentication and any costs must be resolved before using a hosted build service. No app-store submission is performed by these scripts.
+
+## Local room server
+
+```sh
+npm run build
+npm run start:lan
+```
+
+Keep the Mac and phones on the same reachable LAN. Enter the printed LAN address in the native app, for example `http://192.168.2.58:8787` or `http://Tejass-Laptop.local:8787`. The Android emulator can reach the host through `http://10.0.2.2:8787`. Phone localhost refers to the phone itself.
+
+`EXPO_PUBLIC_ROOM_SERVER` may provide a default at build time; the address remains editable in the entry screen. Room codes belong to one server, so all players must use that server. The previously reported Android Chrome LAN connectivity issue has not been confirmed resolved by a physical-phone test.
+
+## Native behavior
+
+- Player credentials are saved in encrypted OS storage through Expo SecureStore. Relaunching the app reconnects the same player instead of adding a duplicate seat.
+- Foregrounding refreshes the room immediately. Server revisions continue to guard concurrent actions.
+- iOS declares its local-network purpose and allows local HTTP resources. Android explicitly supports cleartext LAN connections and requests API 37’s LAN permission for local addresses.
+- Native safe areas, keyboard avoidance and status-bar colors follow the screen/theme.
+- Phone icons are generated from the saved original mark with `npm run native:assets`.
+
+## Verification
+
+Run `npm test`, `npm run typecheck`, `npm run build`, `npm run native:export` and `npm run build:android`. Record actual results in `docs/test-report.md`. JavaScript exports are compilation checks; they are not device-installable apps or evidence of a physical-phone test.

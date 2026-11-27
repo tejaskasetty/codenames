@@ -23,6 +23,8 @@ These are visual references. The interactive source remains authoritative for ga
 
 ## Original artwork
 
+Native launcher artwork is saved in `assets/native/`: the editable `icon.svg` and `adaptive-icon.svg`, plus their 1024px PNG exports. `npm run native:assets` regenerates them from the original mark. Phone-sized light-theme and dark-theme selection checks from November 27 are saved in `mockups/revision-6/`.
+
 - `artwork/field-office-mark.svg` — geometric keyhole/diamond brand mark.
 - `artwork/red-agent.svg`, `blue-agent.svg`, `neutral-agent.svg` — editable, transparent field insignia.
 - `artwork/assassin.svg` — original assassin emblem.

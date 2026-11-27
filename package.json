@@ -20,7 +20,10 @@
     "native:generate": "node scripts/native-assets.mjs && expo prebuild --no-install",
     "build:android": "node scripts/build-android.mjs",
     "build:ios": "node scripts/build-ios.mjs",
-    "native:export": "expo export --platform ios --platform android --output-dir builds/native-js"
+    "native:export": "expo export --platform ios --platform android --output-dir builds/native-js",
+    "build:ios:device": "node scripts/build-ios.mjs --device",
+    "package:ios": "node scripts/package-ios.mjs",
+    "android:emulator": "node scripts/android-emulator.mjs"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

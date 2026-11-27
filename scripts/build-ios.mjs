@@ -16,6 +16,11 @@ if (xcode.status !== 0) {
   console.error('The iOS project is generated, but a compiled iPhone app requires full Xcode. Only Command Line Tools are installed here. Install/select Xcode, then rerun this command. Physical iPhone installation also needs Apple signing. See docs/mobile-builds.md.');
   process.exit(2);
 }
+if (process.argv.includes('--device')) {
+  // A Release device build embeds JavaScript and runs without the development server.
+  run(process.execPath, ['node_modules/expo/bin/cli', 'run:ios', '--device', '--configuration', 'Release', '--no-bundler', '--output', resolve(root, 'builds/ios/device')]);
+  process.exit(0);
+}
 run('pod', ['install'], resolve(root, 'ios'));
 const derived = resolve(root, 'builds/ios/DerivedData');
 run('xcodebuild', ['-workspace', 'ios/TheFieldOffice.xcworkspace', '-scheme', 'TheFieldOffice', '-configuration', 'Release', '-sdk', 'iphonesimulator', '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', derived, 'CODE_SIGNING_ALLOWED=NO', 'build']);

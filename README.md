@@ -39,7 +39,7 @@ This starts the room service on port 8787 and the Vite UI with an API proxy. Ope
 
 ## Hosted play
 
-The cloud build uses the same room API and rules with a managed D1 database. A shared code connects independent devices opening the same hosted site. The hosted entry is accessible to anyone with its link; a room code is still required to join a lobby. Local Wi-Fi play does not depend on cloud access.
+The cloud build uses the same room API and rules with a managed D1 database. A shared code connects independent devices opening the same hosted site. Development is currently local/LAN only. The previously hosted copy has been restricted to owner-only access; full unpublishing has not been confirmed. Publish or use a hosted build service only after an explicit user request. Local Wi-Fi play does not depend on cloud access.
 
 `.openai/hosting.json` identifies the existing Site and the `DB` D1 binding. `npm run build` produces `dist/client/` and an ESM Worker at `dist/server/index.js`, with the client assets embedded. Database schema changes are authored in `db/schema.ts` and generated with `npm run db:generate`; commit the `drizzle/` SQL and metadata. The hosting pipeline applies those migrations. A static-only host cannot serve this multiplayer API.
 
@@ -51,7 +51,9 @@ npm run ios
 npm run android
 ```
 
-Set `EXPO_PUBLIC_ROOM_SERVER` to the shared room server’s full HTTP/HTTPS address, or enter it on the native host/join screen. On a physical phone, localhost points to that phone: use the computer’s LAN address or the hosted site instead. The app shares the rules, connected client, UI, themes and vector artwork with web. iOS and Android export checks pass; hardware testing and store packaging remain separate release work.
+Set `EXPO_PUBLIC_ROOM_SERVER` to the shared room server’s full HTTP/HTTPS address, or enter it on the native host/join screen. On a physical phone, localhost points to that phone: use the computer’s LAN address or the hosted site instead. The app shares the rules, connected client, UI, themes and vector artwork with web. Native sessions use encrypted storage and reconnect after app relaunch. Android test APK generation and the generated iPhone project are documented in [docs/mobile-builds.md](docs/mobile-builds.md). Physical-phone testing and Apple signing remain separate from JavaScript export checks.
+
+Build an installable Android test client with `npm run build:android`. Generate both native projects with `npm run native:generate`. Full Xcode is required to compile the generated iPhone project.
 
 ## Checks
 
