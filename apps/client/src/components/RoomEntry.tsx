@@ -2,39 +2,43 @@ import React, { useState } from 'react';
 import { Platform, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import type { ConnectionState, RoomClient } from '../../../../packages/multiplayer/client';
 import { AgentArt } from './Marks';
+import { readRoomInvite } from '../../../../packages/multiplayer/invites';
 import { ActionButton, Label, RoomHeader, roomStyles as s } from './RoomUI';
 import { fonts, type Theme } from '../theme/tokens';
 
 export function RoomEntry({ client, connection, theme: t, dark, onToggleTheme }: { client: RoomClient; connection: ConnectionState; theme: Theme; dark: boolean; onToggleTheme: () => void }) {
   const compact = useWindowDimensions().width < 760;
   const [hostName, setHostName] = useState(''); const [joinName, setJoinName] = useState('');
-  const [roomCode, setRoomCode] = useState(() => Platform.OS === 'web' ? new URLSearchParams(window.location.search).get('room') || '' : '');
+  const [inviteCode] = useState(() => Platform.OS === 'web' ? readRoomInvite(window.location.href) : '');
+  const [roomCode, setRoomCode] = useState(inviteCode);
   const [server, setServer] = useState(connection.serverUrl); const [error, setError] = useState('');
   const connect = (hosting: boolean) => {
     try { if (Platform.OS !== 'web') client.setServerUrl(server); setError(''); void client.connect(hosting ? hostName : joinName, hosting ? undefined : roomCode); }
     catch (caught) { setError((caught as Error).message); }
   };
   const nameField = (value: string, set: (value: string) => void, label: string) => <View style={{ gap: 8 }}><Text style={[s.body, { color: t.secondary, fontSize: 13 }]}>Your name</Text><TextInput accessibilityLabel={label} value={value} onChangeText={set} maxLength={24} autoCorrect={false} placeholder="What should we call you?" placeholderTextColor={t.faint} style={[s.input, { color: t.ink, backgroundColor: t.background, borderColor: t.line }]}/></View>;
+  const hostPanel = <View key="host" style={[s.panel, { borderColor: t.line, backgroundColor: t.surface, flex: compact ? undefined : 1 }]}>
+          <Label color={t.red}>OPEN A NEW OPERATION</Label><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><Text style={{ color: t.ink, fontFamily: fonts.serif, fontSize: 34 }}>Host a match.</Text><AgentArt size={65} color={t.red}/></View>
+          <Text style={[s.body, { color: t.secondary }]}>You set the match length and start each round. We’ll generate a room code for your guests.</Text>
+          {nameField(hostName, setHostName, 'Host name')}
+          <ActionButton theme={t} onPress={() => connect(true)} disabled={connection.busy || !hostName.trim()} icon="flag">{connection.busy ? 'Connecting…' : 'Host game'}</ActionButton>
+        </View>;
+  const joinPanel = <View key="join" style={[s.panel, { borderColor: t.line, backgroundColor: t.surface, flex: compact ? undefined : 1 }]}>
+          <Label color={t.blue}>YOUR INVITATION IS A CODE</Label><Text style={{ color: t.ink, fontFamily: fonts.serif, fontSize: 34, marginTop: 9 }}>Join the table.</Text><Text style={[s.body, { color: t.secondary }]}>{inviteCode ? 'Your invitation includes the room code. Enter your name to join, then choose your team.' : 'Enter the six-character code from your host. Choose your own team, then lock in.'}</Text>
+          {nameField(joinName, setJoinName, 'Joining player name')}
+          <View style={{ gap: 8 }}><Text style={[s.body, { color: t.secondary, fontSize: 13 }]}>Room code</Text><TextInput testID="room-code-input" accessibilityLabel="Room code" value={roomCode} onChangeText={value => setRoomCode(value.toUpperCase().replace(/\s/g, ''))} maxLength={6} autoCapitalize="characters" autoCorrect={false} placeholder="ABC234" placeholderTextColor={t.faint} style={[s.input, { color: t.blue, borderColor: t.line, backgroundColor: t.background, fontFamily: fonts.mono, fontSize: 22, letterSpacing: 6 }]}/></View>
+          <ActionButton theme={t} onPress={() => connect(false)} disabled={connection.busy || !joinName.trim() || roomCode.length !== 6} icon="radio">{connection.busy ? 'Connecting…' : 'Join game'}</ActionButton>
+        </View>;
   return <ScrollView testID="room-entry" style={{ backgroundColor: t.background }} contentContainerStyle={{ padding: compact ? 16 : 42, paddingTop: compact ? 20 : 29, paddingBottom: 32 }}>
     <View style={{ width: '100%', maxWidth: 1360, alignSelf: 'center' }}>
       <RoomHeader theme={t} dark={dark} onToggleTheme={onToggleTheme} compact={compact}/>
       <View style={{ paddingTop: compact ? 30 : 49, paddingBottom: 34, gap: 12 }}><Label color={t.red}>GOOD COMPANY. WELL-KEPT SECRETS.</Label><Text accessibilityRole="header" style={[s.title, { color: t.ink, fontSize: compact ? 39 : 56, lineHeight: compact ? 46 : 65 }]}>One room.{compact ? '\n' : ' '}A thousand connections.</Text><Text style={[s.body, { color: t.secondary, maxWidth: 620 }]}>Host a match, share the code and gather your team. Every device joins the same table.</Text></View>
       {Platform.OS !== 'web' && <View style={[s.panel, { borderColor: t.line, backgroundColor: t.surface, marginBottom: 22 }]}><Label color={t.secondary}>ROOM SERVER</Label><TextInput accessibilityLabel="Room server address" value={server} onChangeText={setServer} autoCapitalize="none" autoCorrect={false} placeholder="https://your-game-site or http://host-ip:8787" placeholderTextColor={t.faint} style={[s.input, { color: t.ink, borderColor: t.line }]}/><Text style={[s.body, { color: t.secondary, fontSize: 12 }]}>Use the same server address as the host. For Wi-Fi play, use the host computer’s LAN address.</Text></View>}
       {(connection.error || error) && <Text accessibilityRole="alert" style={[s.body, { color: t.red, marginBottom: 17 }]}>{error || connection.error}</Text>}
+      {inviteCode && <View testID="room-invite-banner" style={[s.panel, { borderColor: t.line, backgroundColor: t.blueWash, marginBottom: 22, gap: 7 }]}><Label color={t.blue}>YOU’RE INVITED · ROOM {inviteCode}</Label><Text style={[s.body, { color: t.ink }]}>Your place at the table is one name away.</Text></View>}
       {connection.resumable && <View style={{ marginBottom: 22 }}><ActionButton theme={t} onPress={() => { void client.resume(); }} disabled={connection.busy || connection.status === 'connecting'} icon="radio">Rejoin your previous room</ActionButton></View>}
       <View style={{ flexDirection: compact ? 'column' : 'row', alignItems: 'stretch', gap: 25 }}>
-        <View style={[s.panel, { borderColor: t.line, backgroundColor: t.surface, flex: compact ? undefined : 1 }]}>
-          <Label color={t.red}>OPEN A NEW OPERATION</Label><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><Text style={{ color: t.ink, fontFamily: fonts.serif, fontSize: 34 }}>Host a match.</Text><AgentArt size={65} color={t.red}/></View>
-          <Text style={[s.body, { color: t.secondary }]}>You set the match length and start each round. We’ll generate a room code for your guests.</Text>
-          {nameField(hostName, setHostName, 'Host name')}
-          <ActionButton theme={t} onPress={() => connect(true)} disabled={connection.busy || !hostName.trim()} icon="flag">{connection.busy ? 'Connecting…' : 'Host game'}</ActionButton>
-        </View>
-        <View style={[s.panel, { borderColor: t.line, backgroundColor: t.surface, flex: compact ? undefined : 1 }]}>
-          <Label color={t.blue}>YOUR INVITATION IS A CODE</Label><Text style={{ color: t.ink, fontFamily: fonts.serif, fontSize: 34, marginTop: 9 }}>Join the table.</Text><Text style={[s.body, { color: t.secondary }]}>Enter the six-character code from your host. Choose your own team, then lock in.</Text>
-          {nameField(joinName, setJoinName, 'Joining player name')}
-          <View style={{ gap: 8 }}><Text style={[s.body, { color: t.secondary, fontSize: 13 }]}>Room code</Text><TextInput testID="room-code-input" accessibilityLabel="Room code" value={roomCode} onChangeText={value => setRoomCode(value.toUpperCase().replace(/\s/g, ''))} maxLength={6} autoCapitalize="characters" autoCorrect={false} placeholder="ABC234" placeholderTextColor={t.faint} style={[s.input, { color: t.blue, borderColor: t.line, backgroundColor: t.background, fontFamily: fonts.mono, fontSize: 22, letterSpacing: 6 }]}/></View>
-          <ActionButton theme={t} onPress={() => connect(false)} disabled={connection.busy || !joinName.trim() || roomCode.length !== 6} icon="radio">{connection.busy ? 'Connecting…' : 'Join game'}</ActionButton>
-        </View>
+        {inviteCode ? [joinPanel, hostPanel] : [hostPanel, joinPanel]}
       </View>
       <Text style={[s.body, { color: t.faint, fontSize: 12, marginTop: 24 }]}>Teams stay together for the match. Pick a new spymaster between rounds. First to the majority wins.</Text>
     </View>

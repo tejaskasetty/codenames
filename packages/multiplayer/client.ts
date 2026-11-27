@@ -84,7 +84,7 @@ export class RoomClient {
       this.failures++; this.update({ status: 'reconnecting', error: 'Connection interrupted. Reconnecting to the room…' });
     } finally { if (generation === this.generation) this.schedule(); }
   };
-  resume = async () => { if (!this.credentials) return; this.update({ status: 'connecting', error: '' }); await this.refresh(); };
+  resume = async (inviteCode?: string) => { if (!this.credentials || (inviteCode && this.credentials.code !== inviteCode)) return; this.update({ status: 'connecting', error: '' }); await this.refresh(); };
   connect = async (name: string, code?: string) => {
     if (this.state.busy) return;
     const generation = ++this.generation; clearTimeout(this.timer);

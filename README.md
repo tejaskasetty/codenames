@@ -13,7 +13,7 @@ npm run build
 npm run start:lan
 ```
 
-Open the printed LAN address on every device connected to the same network. The host enters a name and chooses **Host game**. Share the generated six-character room code. Other players open the same address, enter their own names and that code, and choose **Join game**. Codes identify rooms on that server; everyone must use the same server address.
+Open the printed LAN address on every device connected to the same network. The host enters a name and chooses **Host game**. Use **Copy invite link** (or **Share invite** on supported phones) to send a URL such as `https://your-game-site/?room=ABC234`. The link includes only the public room code. Opening it puts the join form first and pre-fills that code; guests still enter their own name. You can also share the generated six-character room code. Other players open the same address, enter their own names and that code, and choose **Join game**. Codes identify rooms on that server; everyone must use the same server address.
 
 Each player chooses Red or Blue and locks in. They may unlock and change sides before the match starts. The host chooses a best-of format (1, 3, 5, 7 or a custom odd number through 99) and starts once everyone has locked in and both teams have at least two players.
 
