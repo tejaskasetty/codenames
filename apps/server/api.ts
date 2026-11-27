@@ -1,4 +1,4 @@
-import { applyRoomCommand, cleanName, joinRoom, newRoom, projectRoom, RoomError, type RoomCommand, type RoomPlayer, type RoomState } from '../../packages/multiplayer/room';
+import { applyRoomCommand, cleanName, expireRoomStage, joinRoom, newRoom, projectRoom, RoomError, type RoomCommand, type RoomPlayer, type RoomState } from '../../packages/multiplayer/room';
 import type { RoomStore } from './store';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -25,14 +25,26 @@ async function authenticate(request: Request, room: RoomState): Promise<RoomPlay
   if (!player) throw new RoomError('This player session is invalid or was removed.', 401);
   return player;
 }
-async function load(store: RoomStore, roomCode: string) {
+async function load(store: RoomStore, roomCode: string, now: number) {
   const room = await store.get(roomCode);
-  if (!room || room.expiresAt <= Date.now()) throw new RoomError('Room not found or expired. Check the code and server address.', 404);
+  if (!room || room.expiresAt <= now) throw new RoomError('Room not found or expired. Check the code and server address.', 404);
   return room;
 }
 
 /** Same request handler powers the LAN server and the hosted Worker. */
-export function createApi(store: RoomStore) {
+export function createApi(store: RoomStore, options: { now?: () => number } = {}) {
+  const now = options.now || Date.now;
+  const project = (room: RoomState, playerId: string) => projectRoom(room, playerId, now());
+  async function currentRoom(roomCode: string): Promise<RoomState> {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const room = await load(store, roomCode, now());
+      const expired = expireRoomStage(room, now());
+      if (expired === room) return room;
+      expired.revision = room.revision + 1;
+      if (await store.save(expired, room.revision)) return expired;
+    }
+    throw new RoomError('The room is updating. Please try again.', 503);
+  }
   return async (request: Request): Promise<Response> => {
     try {
       const url = new URL(request.url);
@@ -40,25 +52,25 @@ export function createApi(store: RoomStore) {
       if (url.pathname === '/api/rooms' && request.method === 'POST') {
         const input = await body(request); const joined = await makePlayer(input.name);
         for (let attempt = 0; attempt < 8; attempt++) {
-          const room = newRoom(code(), joined.player);
-          if (await store.insert(room)) return json({ credentials: { code: room.code, token: joined.token, playerId: joined.player.id }, room: projectRoom(room, joined.player.id) }, 201);
+          const room = newRoom(code(), joined.player, now());
+          if (await store.insert(room)) return json({ credentials: { code: room.code, token: joined.token, playerId: joined.player.id }, room: project(room, joined.player.id) }, 201);
         }
         throw new RoomError('Please try hosting again.', 503);
       }
       const match = url.pathname.match(/^\/api\/rooms\/([A-Z2-9]{6})(?:\/(join|commands))?$/);
       if (!match) return json({ error: 'Not found.' }, 404);
-      const roomCode = match[1]; let room = await load(store, roomCode);
+      const roomCode = match[1]; let room = await currentRoom(roomCode);
       if (match[2] === 'join' && request.method === 'POST') {
         const input = await body(request); const joined = await makePlayer(input.name);
         for (let attempt = 0; attempt < 5; attempt++) {
           const next = joinRoom(room, joined.player); next.revision = room.revision + 1;
-          if (await store.save(next, room.revision)) return json({ credentials: { code: roomCode, token: joined.token, playerId: joined.player.id }, room: projectRoom(next, joined.player.id) }, 201);
-          room = await load(store, roomCode);
+          if (await store.save(next, room.revision)) return json({ credentials: { code: roomCode, token: joined.token, playerId: joined.player.id }, room: project(next, joined.player.id) }, 201);
+          room = await currentRoom(roomCode);
         }
         throw new RoomError('The room changed. Please try joining again.', 409);
       }
       const player = await authenticate(request, room);
-      if (!match[2] && request.method === 'GET') return json({ room: projectRoom(room, player.id) });
+      if (!match[2] && request.method === 'GET') return json({ room: project(room, player.id) });
       if (match[2] !== 'commands' || request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
       const input = await body(request);
       if (typeof input.commandId !== 'string' || !/^[a-zA-Z0-9-]{8,100}$/.test(input.commandId)) throw new RoomError('Invalid command identifier.');
@@ -67,17 +79,18 @@ export function createApi(store: RoomStore) {
       const command = input.command as RoomCommand;
       // Absolute choices affect only this actor. Revalidate them against the newest
       // room so unrelated joins/readiness updates do not require a second click.
-      const personalChoice = ['set-team', 'lock-team', 'set-role', 'lock-role', 'set-selection'].includes(command.type);
+      const personalChoice = ['join-team', 'set-team', 'lock-team', 'set-role', 'lock-role', 'set-selection'].includes(command.type);
       for (let attempt = 0; attempt < 5; attempt++) {
-        if (room.recentCommands.includes(key)) return json({ room: projectRoom(room, player.id) });
-        if (!personalChoice && input.expectedRevision !== room.revision) return json({ error: 'The room changed. Review the latest state and try again.', room: projectRoom(room, player.id) }, 409);
-        const next = applyRoomCommand(room, player.id, command, Date.now(), secureRandom);
+        room = await currentRoom(roomCode);
+        if (room.recentCommands.includes(key)) return json({ room: project(room, player.id) });
+        if (!personalChoice && input.expectedRevision !== room.revision) return json({ error: 'The room changed. Review the latest state and try again.', room: project(room, player.id) }, 409);
+        const next = applyRoomCommand(room, player.id, command, now(), secureRandom);
         next.revision = room.revision + 1; next.recentCommands = [...room.recentCommands.slice(-99), key];
-        if (await store.save(next, room.revision)) return json({ room: projectRoom(next, player.id) });
-        room = await load(store, roomCode);
+        if (await store.save(next, room.revision)) return json({ room: project(next, player.id) });
+        room = await currentRoom(roomCode);
         if (!personalChoice) break;
       }
-      return json({ error: 'Another player acted first. Review the latest state and try again.', room: projectRoom(room, player.id) }, 409);
+      return json({ error: 'Another player acted first. Review the latest state and try again.', room: project(room, player.id) }, 409);
     } catch (error) {
       if (error instanceof RoomError) return json({ error: error.message }, error.status);
       if (error instanceof Error && error.name === 'RuleError') return json({ error: error.message }, 400);

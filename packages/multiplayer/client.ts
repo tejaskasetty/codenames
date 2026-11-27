@@ -25,6 +25,9 @@ export class RoomClient {
   private restoring: Promise<void> = Promise.resolve();
   private persisting: Promise<void> = Promise.resolve();
   private credentialsVersion = 0;
+  private serverClock: { now: number; receivedAt: number } | null = null;
+  getServerNow = () => this.serverClock
+    ? this.serverClock.now + performance.now() - this.serverClock.receivedAt : Date.now();
   constructor(options: { serverUrl?: string; storage?: StorageLike | null; allowRelative?: boolean } = {}) {
     this.storage = options.storage || null; this.allowRelative = options.allowRelative ?? true;
     this.state = { room: null, busy: false, status: 'idle', error: '', serverUrl: options.serverUrl || '', resumable: false };
@@ -51,6 +54,7 @@ export class RoomClient {
   private update(patch: Partial<ConnectionState>) { this.state = { ...this.state, ...patch }; this.listeners.forEach(listener => listener()); }
   private accept(room: RoomView) {
     if (this.state.room?.code === room.code && this.state.room.revision > room.revision) return;
+    if (Number.isFinite(room.serverNow)) this.serverClock = { now: room.serverNow, receivedAt: performance.now() };
     this.failures = 0;
     if (this.state.room?.revision === room.revision && this.state.room?.code === room.code && this.state.status === 'connected') return;
     this.update({ room, status: 'connected', resumable: true });

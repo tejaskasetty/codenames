@@ -1,9 +1,91 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { createOpeningGame } from '../games/codenames/engine/game';
-import { applyRoomCommand, joinRoom, newRoom, projectRoom, rolesReady, targetWins, teamsReady, type RoomPlayer, type RoomState } from './room';
+import { applyRoomCommand, expireRoomStage, joinRoom, newRoom, projectRoom, rolesReady, targetWins, teamsReady, type RoomPlayer, type RoomState } from './room';
 
 const player = (id: string): RoomPlayer => ({ id, name: id, team: null, role: 'operative', teamLocked: false, roundReady: false, tokenHash: `secret-${id}` });
+
+test('host configures independent stage limits before the match; defaults are 90 and 120 seconds', () => {
+  const room = lobby();
+  assert.deepEqual(room.timeLimits, { clueSeconds: 90, guessSeconds: 120 });
+  assert.equal(room.stageDeadlineAt, null);
+  assert.throws(() => applyRoomCommand(room, 'r2', { type: 'set-time-limits', clueSeconds: 60, guessSeconds: 180 }), /host/);
+  for (const value of [-1, 1, 4, 1.5, 1801, NaN, Infinity]) {
+    assert.throws(() => applyRoomCommand(room, 'host', { type: 'set-time-limits', clueSeconds: value, guessSeconds: 120 }), /timer/);
+    assert.throws(() => applyRoomCommand(room, 'host', { type: 'set-time-limits', clueSeconds: 90, guessSeconds: value }), /timer/);
+  }
+  const configured = applyRoomCommand(room, 'host', { type: 'set-time-limits', clueSeconds: 45, guessSeconds: 180 });
+  assert.deepEqual(configured.timeLimits, { clueSeconds: 45, guessSeconds: 180 });
+  const started = roles(configured);
+  assert.equal(started.stageDeadlineAt, null);
+  assert.throws(() => applyRoomCommand(started, 'host', { type: 'set-time-limits', clueSeconds: 60, guessSeconds: 60 }), /fixed/);
+});
+
+test('fresh clue and guessing clocks start on stage changes, never on selections or partial reveals', () => {
+  let room = applyRoomCommand(roles(), 'host', { type: 'start-round' }, 1000);
+  assert.equal(room.stageDeadlineAt, 91000);
+  room = applyRoomCommand(room, 'host', { type: 'game', action: { type: 'clue', word: 'TIMETEST', count: 2 } }, 11000);
+  assert.equal(room.stageDeadlineAt, 131000);
+  const card = room.game!.cards.find(c => c.identity === 'red')!;
+  room = applyRoomCommand(room, 'r2', { type: 'set-selection', cardIds: [card.id] }, 21000);
+  assert.equal(room.stageDeadlineAt, 131000);
+  room = applyRoomCommand(room, 'r2', { type: 'guess-selection', cardIds: [card.id] }, 31000);
+  assert.equal(room.stageDeadlineAt, 131000);
+  room = applyRoomCommand(room, 'r2', { type: 'game', action: { type: 'end-turn' } }, 41000);
+  assert.equal(room.stageDeadlineAt, 131000); // New clue stage: 41000 + 90 seconds.
+  assert.equal(room.game!.phase, 'clue'); assert.equal(room.game!.activeTeam, 'blue');
+});
+
+test('clue expiry skips the turn while preserving banked guesses and queued approvals', () => {
+  let room = applyRoomCommand(roles(), 'host', { type: 'start-round' }, 1000);
+  room.game!.guessBank.red = 4;
+  room = joinRoom(room, player('late'));
+  room = applyRoomCommand(room, 'late', { type: 'set-team', team: 'red' }, 2000);
+  room = applyRoomCommand(room, 'late', { type: 'lock-team', locked: true }, 2000);
+  room = applyRoomCommand(room, 'host', { type: 'approve-player', playerId: 'late' }, 2000);
+  assert.equal(expireRoomStage(room, 90999), room);
+  const expired = expireRoomStage(room, 91000);
+  assert.equal(expired.game!.activeTeam, 'blue'); assert.equal(expired.game!.phase, 'clue');
+  assert.equal(expired.game!.guessBank.red, 4); assert.equal(expired.stageDeadlineAt, 181000);
+  assert.equal(expired.queue.length, 1); assert.equal(expired.players.length, 4);
+  assert.equal(expired.results.length, 0); assert.deepEqual(expired.score, { red: 0, blue: 0 });
+  assert.equal(expired.game!.history.at(-1)!.kind, 'timeout');
+  assert.equal(room.game!.activeTeam, 'red');
+});
+
+test('guess expiry banks the balance, clears every nomination, and rejects contacts at the deadline', () => {
+  let room = applyRoomCommand(roles(), 'host', { type: 'start-round' }, 1000);
+  room = applyRoomCommand(room, 'host', { type: 'game', action: { type: 'clue', word: 'TIMETEST', count: 2 } }, 2000);
+  const card = room.game!.cards.find(c => c.identity === 'red')!;
+  room = applyRoomCommand(room, 'r2', { type: 'set-selection', cardIds: [card.id] }, 3000);
+  assert.throws(() => applyRoomCommand(room, 'r2', { type: 'guess-selection', cardIds: [card.id] }, 122000), /Time is up/);
+  const expired = expireRoomStage(room, 122000);
+  assert.deepEqual(expired.selections, {}); assert.equal(expired.lastReveal, null);
+  assert.equal(expired.game!.guessBank.red, 2); assert.equal(expired.game!.activeTeam, 'blue');
+  assert.ok(expired.game!.cards.every(c => !c.revealed));
+  assert.equal(expired.stageDeadlineAt, 212000);
+  assert.equal(expireRoomStage(expired, 122000), expired);
+});
+
+test('untimed stages, round restart, completion and legacy rooms retain the correct clock behavior', () => {
+  let room = lobby();
+  room = applyRoomCommand(room, 'host', { type: 'set-time-limits', clueSeconds: 0, guessSeconds: 10 });
+  room = applyRoomCommand(roles(room), 'host', { type: 'start-round' }, 1000);
+  assert.equal(room.stageDeadlineAt, null); assert.equal(expireRoomStage(room, 9999999999), room);
+  room = applyRoomCommand(room, 'host', { type: 'game', action: { type: 'clue', word: 'TIMETEST', count: 2 } }, 2000);
+  assert.equal(room.stageDeadlineAt, 12000);
+  const restarted = applyRoomCommand(room, 'host', { type: 'restart-round' }, 3000);
+  assert.equal(restarted.stageDeadlineAt, null); assert.deepEqual(restarted.timeLimits, room.timeLimits);
+  const assassin = room.game!.cards.find(c => c.identity === 'assassin')!;
+  const finished = applyRoomCommand(room, 'r2', { type: 'guess-selection', cardIds: [assassin.id] }, 3000);
+  assert.equal(finished.stageDeadlineAt, null);
+  const next = applyRoomCommand(finished, 'host', { type: 'next-round' }, 4000);
+  assert.equal(next.stageDeadlineAt, null); assert.deepEqual(next.timeLimits, room.timeLimits);
+  const { timeLimits: _limits, stageDeadlineAt: _deadline, ...legacy } = room;
+  const old = projectRoom(legacy as RoomState, 'r2', 5000);
+  assert.deepEqual(old.timeLimits, { clueSeconds: 0, guessSeconds: 0 }); assert.equal(old.stageDeadlineAt, null);
+  assert.equal(old.serverNow, 5000);
+});
 function lobby() {
   let room = newRoom('ABC234', player('host'));
   for (const id of ['r2', 'b1', 'b2']) room = joinRoom(room, player(id));
@@ -71,14 +153,18 @@ test('only an operative of the active team can reveal, and batches stop on a wro
   assert.equal(next.game!.guessBank.red, 1);
   assert.ok(room.game!.cards.every(c => !c.revealed));
 });
-test('best-of score ends early at the majority, and next rounds preserve teams but reset roles and banks', () => {
+test('best-of score ends early at the majority, and next rounds preserve teams and roles but reopen readiness and reset banks', () => {
   let room = playing();
   room = applyRoomCommand(room, 'r2', { type: 'guess-selection', cardIds: ['card-14'] });
   assert.deepEqual(room.score, { red: 0, blue: 1 }); assert.equal(room.phase, 'between-rounds');
   assert.throws(() => applyRoomCommand(room, 'b2', { type: 'next-round' }), /host/);
   room = applyRoomCommand(room, 'host', { type: 'next-round' });
   assert.equal(room.round, 2); assert.equal(room.game, null);
-  assert.ok(room.players.every(p => p.teamLocked && p.role === 'operative' && !p.roundReady));
+  assert.ok(room.players.every(p => p.teamLocked && !p.roundReady));
+  assert.equal(room.players.find(p => p.id === 'host')!.role, 'spymaster');
+  assert.equal(room.players.find(p => p.id === 'b1')!.role, 'spymaster');
+  room = applyRoomCommand(room, 'host', { type: 'set-role', role: 'operative' });
+  room = applyRoomCommand(room, 'b1', { type: 'set-role', role: 'operative' });
   room = applyRoomCommand(room, 'r2', { type: 'set-role', role: 'spymaster' });
   room = applyRoomCommand(room, 'b2', { type: 'set-role', role: 'spymaster' });
   for (const p of room.players) room = applyRoomCommand(room, p.id, { type: 'lock-role', locked: true });
@@ -176,4 +262,78 @@ test('queued team changes revoke approval, rejection removes access, and boundar
   room = applyRoomCommand(room, 'late', { type: 'lock-team', locked: true });
   room = applyRoomCommand(room, 'host', { type: 'approve-player', playerId: 'late' });
   assert.equal(room.players.length, 5); assert.equal(room.queue.length, 0);
+});
+
+
+test('joining-lobby role choices and locks carry into the first round and become immutable during play', () => {
+  let room = lobby();
+  room = applyRoomCommand(room, 'host', { type: 'set-role', role: 'spymaster' });
+  room = applyRoomCommand(room, 'b1', { type: 'set-role', role: 'spymaster' });
+  for (const p of room.players) room = applyRoomCommand(room, p.id, { type: 'lock-role', locked: true });
+  assert.equal(rolesReady(room), true);
+  const chosen = structuredClone(room.players);
+  room = applyRoomCommand(room, 'host', { type: 'start-match' });
+  assert.deepEqual(room.players, chosen); assert.equal(rolesReady(room), true);
+  room = applyRoomCommand(room, 'host', { type: 'start-round' });
+  assert.deepEqual(room.players, chosen);
+  assert.ok(projectRoom(room, 'host').game!.cards.every(c => c.identity !== null));
+  assert.ok(projectRoom(room, 'r2').game!.cards.every(c => c.identity === null));
+  assert.throws(() => applyRoomCommand(room, 'r2', { type: 'set-role', role: 'spymaster' }), /locked/);
+  assert.throws(() => applyRoomCommand(room, 'host', { type: 'lock-role', locked: false }), /locked/);
+  assert.throws(() => applyRoomCommand(room, 'r2', { type: 'shuffle-roles' }), /locked/);
+});
+
+test('lobby roles need a team, role locks need a locked team, and switching teams drops the old role', () => {
+  let room = newRoom('ABC234', player('host'));
+  assert.throws(() => applyRoomCommand(room, 'host', { type: 'set-role', role: 'spymaster' }), /Choose a team/);
+  assert.throws(() => applyRoomCommand(room, 'host', { type: 'shuffle-roles' }), /Choose a team/);
+  room = applyRoomCommand(room, 'host', { type: 'set-team', team: 'red' });
+  room = applyRoomCommand(room, 'host', { type: 'set-role', role: 'spymaster' });
+  assert.throws(() => applyRoomCommand(room, 'host', { type: 'lock-role', locked: true }), /Lock your team/);
+  room = lobby();
+  room = applyRoomCommand(room, 'host', { type: 'set-role', role: 'spymaster' });
+  room = applyRoomCommand(room, 'b1', { type: 'set-role', role: 'spymaster' });
+  room = applyRoomCommand(room, 'host', { type: 'lock-role', locked: true });
+  room = applyRoomCommand(room, 'host', { type: 'lock-team', locked: false });
+  assert.equal(room.players.find(p => p.id === 'host')!.roundReady, false);
+  room = applyRoomCommand(room, 'host', { type: 'set-team', team: 'blue' });
+  const host = room.players.find(p => p.id === 'host')!;
+  assert.equal(host.role, 'operative'); assert.equal(host.roundReady, false);
+  assert.equal(room.players.filter(p => p.team === 'blue' && p.role === 'spymaster').length, 1);
+});
+
+test('lobby spymaster uniqueness and team shuffling enforce the same rules as pre-round selection', () => {
+  let room = lobby();
+  room = applyRoomCommand(room, 'host', { type: 'set-role', role: 'spymaster' });
+  room = applyRoomCommand(room, 'b1', { type: 'set-role', role: 'spymaster' });
+  assert.throws(() => applyRoomCommand(room, 'r2', { type: 'set-role', role: 'spymaster' }), /already/);
+  for (const p of room.players) room = applyRoomCommand(room, p.id, { type: 'lock-role', locked: true });
+  const shuffled = applyRoomCommand(room, 'r2', { type: 'shuffle-roles' }, Date.now(), () => 0.99);
+  assert.equal(shuffled.players.find(p => p.id === 'r2')!.role, 'spymaster');
+  assert.ok(shuffled.players.filter(p => p.team === 'red').every(p => !p.roundReady));
+  assert.ok(shuffled.players.filter(p => p.team === 'blue').every(p => p.roundReady));
+});
+
+
+test('clicking a team atomically joins and confirms it, preserving same-team roles but resetting a side switch', () => {
+  const initial = newRoom('ABC234', player('host'));
+  let room = applyRoomCommand(initial, 'host', { type: 'join-team', team: 'red' });
+  assert.equal(initial.players[0].team, null);
+  assert.equal(room.players[0].team, 'red'); assert.equal(room.players[0].teamLocked, true);
+  room = applyRoomCommand(room, 'host', { type: 'set-role', role: 'spymaster' });
+  room = applyRoomCommand(room, 'host', { type: 'lock-role', locked: true });
+  room = applyRoomCommand(room, 'host', { type: 'join-team', team: 'red' });
+  assert.equal(room.players.length, 1); assert.equal(room.players[0].role, 'spymaster'); assert.equal(room.players[0].roundReady, true);
+  room = applyRoomCommand(room, 'host', { type: 'join-team', team: 'blue' });
+  assert.equal(room.players[0].team, 'blue'); assert.equal(room.players[0].teamLocked, true);
+  assert.equal(room.players[0].role, 'operative'); assert.equal(room.players[0].roundReady, false);
+  assert.throws(() => applyRoomCommand(room, 'host', { type: 'join-team', team: 'green' as 'red' }), /Red or Blue/);
+});
+
+test('team-area switches cannot change fixed teams or admit waiting players early', () => {
+  assert.throws(() => applyRoomCommand(roles(), 'r2', { type: 'join-team', team: 'blue' }), /fixed/);
+  const active = joinRoom(playing(), player('late'));
+  assert.throws(() => applyRoomCommand(active, 'host', { type: 'join-team', team: 'blue' }), /fixed/);
+  assert.throws(() => applyRoomCommand(active, 'late', { type: 'join-team', team: 'red' }), /Wait/);
+  assert.equal(active.players.length, 4); assert.equal(active.queue.length, 1);
 });

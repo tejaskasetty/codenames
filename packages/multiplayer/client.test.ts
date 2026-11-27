@@ -4,6 +4,23 @@ import { RoomClient, type StorageLike } from './client';
 import { createApi } from '../../apps/server/api';
 import { MemoryRoomStore } from '../../apps/server/store';
 
+test('countdowns use the server clock and keep synchronizing on unchanged revisions', async context => {
+  let serverNow = 1000000;
+  const api = createApi(new MemoryRoomStore(), { now: () => serverNow });
+  context.mock.method(globalThis, 'fetch', (input: string, init?: RequestInit) => api(new Request(input, init)));
+  const client = new RoomClient({ serverUrl: 'http://test.local' });
+  try {
+    await client.connect('Clock test');
+    const revision = client.getSnapshot().room!.revision;
+    assert.ok(Math.abs(client.getServerNow() - serverNow) < 100);
+    context.mock.method(Date, 'now', () => serverNow + 86400000);
+    assert.ok(Math.abs(client.getServerNow() - serverNow) < 100);
+    serverNow += 30000; await client.refresh();
+    assert.equal(client.getSnapshot().room!.revision, revision);
+    assert.ok(Math.abs(client.getServerNow() - serverNow) < 100);
+  } finally { client.dispose(); }
+});
+
 test('native async storage restores the same player and room after an app restart', async context => {
   const api = createApi(new MemoryRoomStore());
   context.mock.method(globalThis, 'fetch', (input: string, init?: RequestInit) => api(new Request(input, init)));

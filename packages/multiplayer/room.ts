@@ -1,4 +1,12 @@
-import { applyAction, createGame, otherTeam, projectGame, validateSelection, type GameAction, type GameState, type GameView, type Role, type Team } from '../games/codenames/engine/game';
+import { applyAction, createGame, expireStage, otherTeam, projectGame, validateSelection, type GameAction, type GameState, type GameView, type Role, type Team } from '../games/codenames/engine/game';
+
+export interface TimeLimits { clueSeconds: number; guessSeconds: number }
+export const DEFAULT_TIME_LIMITS: Readonly<TimeLimits> = { clueSeconds: 90, guessSeconds: 120 };
+// Rooms persisted before timers were introduced retain their untimed rules.
+export const roomTimeLimits = (room: { timeLimits?: TimeLimits }): TimeLimits => room.timeLimits || { clueSeconds: 0, guessSeconds: 0 };
+export function validTimeLimit(seconds: number) {
+  return Number.isInteger(seconds) && (seconds === 0 || seconds >= 5 && seconds <= 1800);
+}
 
 export type RoomPhase = 'lobby' | 'roles' | 'playing' | 'between-rounds' | 'complete';
 export interface RoomPlayer {
@@ -19,16 +27,20 @@ export interface RoomState {
   lastReveal: { id: string; cardIds: string[]; at: number } | null;
   selections: Record<string, string[]>;
   queue: QueuedPlayer[];
+  timeLimits: TimeLimits; stageDeadlineAt: number | null;
   recentCommands: string[]; createdAt: number; expiresAt: number;
 }
 export interface RoomView extends Omit<RoomState, 'players' | 'game' | 'recentCommands' | 'queue'> {
   players: PublicPlayer[]; game: GameView | null; youId: string; winsNeeded: number;
   queue: PublicQueuedPlayer[];
+  serverNow: number;
 }
 export type RoomCommand =
+  | { type: 'join-team'; team: Team }
   | { type: 'set-team'; team: Team }
   | { type: 'lock-team'; locked: boolean }
   | { type: 'set-format'; bestOf: number }
+  | { type: 'set-time-limits'; clueSeconds: number; guessSeconds: number }
   | { type: 'start-match' }
   | { type: 'set-role'; role: Role }
   | { type: 'lock-role'; locked: boolean }
@@ -54,7 +66,24 @@ export function validFormat(bestOf: number) {
 export function newRoom(code: string, host: RoomPlayer, now = Date.now()): RoomState {
   return { code, hostId: host.id, revision: 1, phase: 'lobby', players: [host], bestOf: 3,
     round: 1, score: { red: 0, blue: 0 }, results: [], matchWinner: null, game: null,
-    lastReveal: null, selections: {}, queue: [], recentCommands: [], createdAt: now, expiresAt: now + 24 * 60 * 60 * 1000 };
+    lastReveal: null, selections: {}, queue: [], timeLimits: { ...DEFAULT_TIME_LIMITS }, stageDeadlineAt: null,
+    recentCommands: [], createdAt: now, expiresAt: now + 24 * 60 * 60 * 1000 };
+}
+
+function startStageClock(room: RoomState, now: number): void {
+  const stage = room.phase === 'playing' ? room.game?.phase : undefined;
+  const limits = roomTimeLimits(room);
+  const seconds = stage === 'clue' ? limits.clueSeconds : stage === 'guess' ? limits.guessSeconds : 0;
+  room.stageDeadlineAt = seconds > 0 ? now + seconds * 1000 : null;
+}
+
+/** One authoritative transition; normal polling persists it even if nobody acts. */
+export function expireRoomStage(room: RoomState, now = Date.now()): RoomState {
+  if (room.phase !== 'playing' || !room.game || room.game.phase === 'finished' ||
+      room.stageDeadlineAt == null || now < room.stageDeadlineAt) return room;
+  const next = { ...room, game: expireStage(room.game), selections: {}, lastReveal: null };
+  startStageClock(next, now);
+  return next;
 }
 export function cleanName(input: unknown): string {
   if (typeof input !== 'string' || !input.trim() || input.trim().length > 24) throw new RoomError('Use a name between 1 and 24 characters.');
@@ -77,8 +106,8 @@ export function rolesReady(room: { players: readonly Pick<RoomPlayer, 'team' | '
     return members.length >= 2 && members.filter(p => p.role === 'spymaster').length === 1;
   });
 }
-function resetRoles(room: RoomState): void {
-  room.players = room.players.map(p => ({ ...p, role: 'operative', roundReady: false }));
+function reopenRoleReadiness(room: RoomState): void {
+  room.players = room.players.map(p => ({ ...p, roundReady: false }));
 }
 function admitApproved(room: RoomState): void {
   if (room.phase === 'playing') return;
@@ -98,9 +127,13 @@ function recordResult(room: RoomState, now: number): void {
 
 /** Server-owned permissions and match state. Actor identity comes from its session token. */
 export function applyRoomCommand(room: RoomState, actorId: string, command: RoomCommand, now = Date.now(), random: () => number = Math.random): RoomState {
+  if (['game', 'guess-selection', 'set-selection'].includes(command.type) && expireRoomStage(room, now) !== room)
+    throw new RoomError('Time is up. Wait for the updated turn.', 409);
   const next = structuredClone(room);
   next.selections ||= {};
   next.queue ||= [];
+  next.timeLimits = roomTimeLimits(next);
+  next.stageDeadlineAt ??= null;
   const player = next.players.find(p => p.id === actorId);
   const queued = next.queue.find(p => p.id === actorId);
   if (queued) {
@@ -117,19 +150,34 @@ export function applyRoomCommand(room: RoomState, actorId: string, command: Room
   if (!player) throw new RoomError('Your player session is no longer in this room.', 401);
   const host = () => { if (player.id !== next.hostId) throw new RoomError('Only the host can do that.', 403); };
   const phase = (wanted: RoomPhase) => { if (next.phase !== wanted) throw new RoomError(wanted === 'lobby' ? 'Teams are fixed for this match.' : 'That action is unavailable at this stage.', 409); };
+  const beforeRound = () => {
+    if (next.phase !== 'lobby' && next.phase !== 'roles') throw new RoomError('Roles are locked while a round is in progress.', 409);
+    if (!player.team) throw new RoomError('Choose a team before choosing your role.');
+  };
   switch (command.type) {
+    case 'join-team':
+      phase('lobby');
+      if (!['red', 'blue'].includes(command.team)) throw new RoomError('Choose Red or Blue.');
+      if (player.team !== command.team) { player.role = 'operative'; player.roundReady = false; }
+      player.team = command.team; player.teamLocked = true; break;
     case 'set-team':
       phase('lobby');
       if (!['red', 'blue'].includes(command.team)) throw new RoomError('Choose Red or Blue.');
       if (player.teamLocked) throw new RoomError('Unlock your team choice before changing sides.');
+      if (player.team !== command.team) { player.role = 'operative'; player.roundReady = false; }
       player.team = command.team; break;
     case 'lock-team':
       phase('lobby'); if (typeof command.locked !== 'boolean') throw new RoomError('Choose whether to lock your team.');
       if (!player.team) throw new RoomError('Choose a team before locking in.');
-      player.teamLocked = command.locked; break;
+      player.teamLocked = command.locked; if (!command.locked) player.roundReady = false; break;
     case 'set-format':
       host(); phase('lobby'); if (!validFormat(command.bestOf)) throw new RoomError('Best-of must be an odd number from 1 to 99.');
       next.bestOf = command.bestOf; break;
+    case 'set-time-limits':
+      host(); phase('lobby');
+      if (!validTimeLimit(command.clueSeconds) || !validTimeLimit(command.guessSeconds))
+        throw new RoomError('Each timer must be 0 (off), or a whole number of seconds from 5 to 1800.');
+      next.timeLimits = { clueSeconds: command.clueSeconds, guessSeconds: command.guessSeconds }; break;
     case 'remove-player':
       host(); phase('lobby');
       if (command.playerId === next.hostId) throw new RoomError('The host must remain in the room.');
@@ -137,17 +185,18 @@ export function applyRoomCommand(room: RoomState, actorId: string, command: Room
       next.players = next.players.filter(p => p.id !== command.playerId); break;
     case 'start-match':
       host(); phase('lobby'); if (!teamsReady(next)) throw new RoomError('Both teams need at least two players, and everyone must lock in.');
-      next.phase = 'roles'; resetRoles(next); break;
+      next.phase = 'roles'; break;
     case 'set-role':
-      phase('roles'); if (!['operative', 'spymaster'].includes(command.role)) throw new RoomError('Choose a valid role.');
+      beforeRound(); if (!['operative', 'spymaster'].includes(command.role)) throw new RoomError('Choose a valid role.');
       if (command.role === 'spymaster' && next.players.some(p => p.team === player.team && p.id !== player.id && p.role === 'spymaster'))
         throw new RoomError('Your team already has a spymaster. They can step down, or your team can shuffle roles.');
       player.role = command.role; player.roundReady = false; break;
     case 'lock-role':
-      phase('roles'); if (typeof command.locked !== 'boolean') throw new RoomError('Choose whether to lock your role.');
+      beforeRound(); if (typeof command.locked !== 'boolean') throw new RoomError('Choose whether to lock your role.');
+      if (command.locked && !player.teamLocked) throw new RoomError('Lock your team before locking your role.');
       player.roundReady = command.locked; break;
     case 'shuffle-roles': {
-      phase('roles'); const members = next.players.filter(p => p.team === player.team);
+      beforeRound(); const members = next.players.filter(p => p.team === player.team);
       const chosen = members[Math.floor(random() * members.length)];
       next.players = next.players.map(p => p.team === player.team ? { ...p, role: p.id === chosen.id ? 'spymaster' : 'operative', roundReady: false } : p);
       break;
@@ -168,7 +217,7 @@ export function applyRoomCommand(room: RoomState, actorId: string, command: Room
       host(); if (!next.queue.some(p => p.id === command.playerId)) throw new RoomError('That player is no longer waiting.', 409);
       next.queue = next.queue.filter(p => p.id !== command.playerId); break;
     case 'next-round':
-      host(); phase('between-rounds'); next.round++; next.phase = 'roles'; next.game = null; next.lastReveal = null; next.selections = {}; resetRoles(next); break;
+      host(); phase('between-rounds'); next.round++; next.phase = 'roles'; next.game = null; next.lastReveal = null; next.selections = {}; reopenRoleReadiness(next); break;
     case 'new-match':
       host(); phase('complete'); next.phase = 'lobby'; next.round = 1; next.score = { red: 0, blue: 0 }; next.results = [];
       next.matchWinner = null; next.game = null; next.lastReveal = null; next.selections = {};
@@ -206,10 +255,12 @@ export function applyRoomCommand(room: RoomState, actorId: string, command: Room
     }
     default: throw new RoomError('Unknown room action.');
   }
+  if (room.game?.id !== next.game?.id || room.game?.turn !== next.game?.turn || room.game?.phase !== next.game?.phase ||
+      room.phase !== next.phase || command.type === 'restart-round') startStageClock(next, now);
   return next;
 }
 
-export function projectRoom(room: RoomState, playerId: string): RoomView {
+export function projectRoom(room: RoomState, playerId: string, now = Date.now()): RoomView {
   const waiting = (room.queue || []).find(p => p.id === playerId);
   const player = room.players.find(p => p.id === playerId) || waiting;
   if (!player) throw new RoomError('Your player session is no longer in this room.', 401);
@@ -217,5 +268,6 @@ export function projectRoom(room: RoomState, playerId: string): RoomView {
   return { ...rest, players: players.map(({ tokenHash: _secret, ...p }) => p), youId: playerId,
     queue: (queue || []).map(({ tokenHash: _secret, ...p }) => p),
     selections: waiting ? {} : Object.fromEntries(Object.entries(room.selections || {}).filter(([id]) => players.some(p => p.id === id && p.team === player.team))),
+    timeLimits: roomTimeLimits(room), stageDeadlineAt: room.stageDeadlineAt ?? null, serverNow: now,
     winsNeeded: targetWins(room.bestOf), game: game && !waiting ? projectGame(game, player.role) : null };
 }

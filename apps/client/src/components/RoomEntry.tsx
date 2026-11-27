@@ -30,7 +30,7 @@ export function RoomEntry({ client, connection, theme: t, dark, onToggleTheme }:
           <ActionButton theme={t} onPress={() => connect(true)} disabled={checkingAccess || connection.busy || !hostName.trim()} icon="flag">{checkingAccess || connection.busy ? 'Connecting…' : 'Host game'}</ActionButton>
         </View>;
   const joinPanel = <View key="join" style={[s.panel, { borderColor: t.line, backgroundColor: t.surface, flex: compact ? undefined : 1 }]}>
-          <Label color={t.blue}>YOUR INVITATION IS A CODE</Label><Text style={{ color: t.ink, fontFamily: fonts.serif, fontSize: 34, marginTop: 9 }}>Join the table.</Text><Text style={[s.body, { color: t.secondary }]}>{inviteCode ? 'Your invitation includes the room code. Enter your name to join, then choose your team.' : 'Enter the six-character code from your host. Choose your own team, then lock in.'}</Text>
+          <Label color={t.blue}>YOUR INVITATION IS A CODE</Label><Text style={{ color: t.ink, fontFamily: fonts.serif, fontSize: 34, marginTop: 9 }}>Join the table.</Text><Text style={[s.body, { color: t.secondary }]}>{inviteCode ? 'Your invitation includes the room code. Enter your name to join, then choose your team and role.' : 'Enter the six-character code from your host. Choose your team and role, then lock in.'}</Text>
           {nameField(joinName, setJoinName, 'Joining player name')}
           <View style={{ gap: 8 }}><Text style={[s.body, { color: t.secondary, fontSize: 13 }]}>Room code</Text><TextInput testID="room-code-input" accessibilityLabel="Room code" value={roomCode} onChangeText={value => setRoomCode(value.toUpperCase().replace(/\s/g, ''))} maxLength={6} autoCapitalize="characters" autoCorrect={false} placeholder="ABC234" placeholderTextColor={t.faint} style={[s.input, { color: t.blue, borderColor: t.line, backgroundColor: t.background, fontFamily: fonts.mono, fontSize: 22, letterSpacing: 6 }]}/></View>
           <ActionButton theme={t} onPress={() => connect(false)} disabled={checkingAccess || connection.busy || !joinName.trim() || roomCode.length !== 6} icon="radio">{checkingAccess || connection.busy ? 'Connecting…' : 'Join game'}</ActionButton>
@@ -46,7 +46,7 @@ export function RoomEntry({ client, connection, theme: t, dark, onToggleTheme }:
       <View style={{ flexDirection: compact ? 'column' : 'row', alignItems: 'stretch', gap: 25 }}>
         {inviteCode ? [joinPanel, hostPanel] : [hostPanel, joinPanel]}
       </View>
-      <Text style={[s.body, { color: t.faint, fontSize: 12, marginTop: 24 }]}>Teams stay together for the match. Pick a new spymaster between rounds. First to the majority wins.</Text>
+      <Text style={[s.body, { color: t.faint, fontSize: 12, marginTop: 24 }]}>Teams stay together for the match. Keep your role or change it before the next round. First to the majority wins.</Text>
     </View>
   </ScrollView>;
 }

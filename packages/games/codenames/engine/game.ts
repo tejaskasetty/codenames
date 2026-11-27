@@ -8,7 +8,7 @@ export interface Card { id: string; word: string; identity: Identity; revealed: 
 export interface Clue { word: string; count: number; carriedGuesses: number; team: Team; turn: number }
 export interface LogEntry {
   id: number;
-  kind: 'clue' | 'guess' | 'pass' | 'win';
+  kind: 'clue' | 'guess' | 'pass' | 'win' | 'timeout';
   team: Team;
   text: string;
   identity?: Identity;
@@ -100,6 +100,16 @@ function nextTurn(state: GameState): GameState {
   return { ...state, activeTeam: otherTeam(state.activeTeam), turn: state.turn + 1,
     phase: 'clue', clue: null, guessesRemaining: 0, guessAllowance: 0,
     guessBank: { ...state.guessBank, [state.activeTeam]: state.guessesRemaining } };
+}
+
+/** Called only by the room server after its canonical stage deadline expires. */
+export function expireStage(state: GameState): GameState {
+  if (state.phase === 'finished') return state;
+  const unused = state.phase === 'guess' ? state.guessesRemaining : state.guessBank[state.activeTeam];
+  return nextTurn(log({ ...state, guessesRemaining: unused }, {
+    kind: 'timeout', team: state.activeTeam,
+    text: state.phase === 'clue' ? 'Clue time expired. Turn passed.' : `Guessing time expired. ${unused} unused guesses banked.`,
+  }));
 }
 
 /** Validates a staged queue before the first reveal. Selection itself spends nothing. */

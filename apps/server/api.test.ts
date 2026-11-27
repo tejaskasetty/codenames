@@ -6,12 +6,89 @@ import { join, resolve } from 'node:path';
 import { createApi } from './api';
 import { MemoryRoomStore } from './store';
 import { SqliteRoomStore } from './sqlite-store';
-import type { RoomCommand, RoomView } from '../../packages/multiplayer/room';
+import { applyRoomCommand, joinRoom, newRoom, type RoomCommand, type RoomPlayer, type RoomView } from '../../packages/multiplayer/room';
+import type { RoomStore } from './store';
 
 interface Session { code: string; token: string; playerId: string }
 const request = (path: string, method = 'GET', payload?: unknown, token?: string) => new Request(`http://test.local${path}`, {
   method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
   ...(payload ? { body: JSON.stringify(payload) } : {}),
+});
+
+async function timedFixture(store: RoomStore = new MemoryRoomStore()) {
+  let now = 1000000;
+  const tokens = ['1', '2', '3', '4'].map(n => n.repeat(64));
+  const players: RoomPlayer[] = await Promise.all(tokens.map(async (token, i) => ({
+    id: `timer-player-${i}`, name: `Timer ${i}`, team: null, role: 'operative' as const,
+    teamLocked: false, roundReady: false,
+    tokenHash: Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))).toString('hex'),
+  })));
+  let room = newRoom('TMR234', players[0], now);
+  for (const player of players.slice(1)) room = joinRoom(room, player);
+  for (let i = 0; i < players.length; i++) {
+    room = applyRoomCommand(room, players[i].id, { type: 'set-team', team: i < 2 ? 'red' : 'blue' }, now);
+    room = applyRoomCommand(room, players[i].id, { type: 'lock-team', locked: true }, now);
+  }
+  room = applyRoomCommand(room, players[0].id, { type: 'start-match' }, now);
+  for (const i of [0, 2]) room = applyRoomCommand(room, players[i].id, { type: 'set-role', role: 'spymaster' }, now);
+  for (const player of players) room = applyRoomCommand(room, player.id, { type: 'lock-role', locked: true }, now);
+  room = applyRoomCommand(room, players[0].id, { type: 'start-round' }, now);
+  assert.equal(await store.insert(room), true);
+  return { store, tokens, room, setNow: (value: number) => { now = value; }, api: createApi(store, { now: () => now }) };
+}
+
+test('independent polls share a deadline and concurrent expiry advances the turn exactly once', async () => {
+  const f = await timedFixture();
+  const first = await f.api(request('/api/rooms/TMR234', 'GET', undefined, f.tokens[1]));
+  const firstRoom = (await first.json()).room;
+  assert.equal(firstRoom.stageDeadlineAt, 1090000); assert.equal(firstRoom.serverNow, 1000000);
+  f.setNow(1090000);
+  const responses = await Promise.all(f.tokens.map(token => f.api(request('/api/rooms/TMR234', 'GET', undefined, token))));
+  const snapshots = await Promise.all(responses.map(async r => { assert.equal(r.status, 200); return (await r.json()).room; }));
+  for (const room of snapshots) {
+    assert.equal(room.game.activeTeam, 'blue'); assert.equal(room.stageDeadlineAt, 1180000);
+    assert.equal(room.revision, f.room.revision + 1); assert.equal(room.game.history.filter((e: {kind:string}) => e.kind === 'timeout').length, 1);
+  }
+  assert.ok(snapshots[1].game.cards.every((c: {identity:unknown}) => c.identity === null));
+});
+
+test('late clues and guesses are rejected server-side, even without a prior countdown poll', async () => {
+  const f = await timedFixture();
+  f.setNow(1090000);
+  const lateClue = await f.api(request('/api/rooms/TMR234/commands', 'POST', {
+    expectedRevision: f.room.revision, commandId: 'late-clue-at-deadline', command: { type: 'game', action: { type: 'clue', word: 'TIMETEST', count: 2 } },
+  }, f.tokens[0]));
+  assert.equal(lateClue.status, 409); assert.equal((await lateClue.json()).room.game.activeTeam, 'blue');
+  const g = await timedFixture();
+  const clueResponse = await g.api(request('/api/rooms/TMR234/commands', 'POST', {
+    expectedRevision: g.room.revision, commandId: 'timed-valid-clue', command: { type: 'game', action: { type: 'clue', word: 'TIMETEST', count: 2 } },
+  }, g.tokens[0]));
+  const clue = (await clueResponse.json()).room; assert.equal(clue.stageDeadlineAt, 1120000);
+  g.setNow(1120000);
+  const lateGuess = await g.api(request('/api/rooms/TMR234/commands', 'POST', {
+    expectedRevision: clue.revision, commandId: 'late-guess-at-deadline', command: { type: 'guess-selection', cardIds: ['card-0'] },
+  }, g.tokens[1]));
+  assert.equal(lateGuess.status, 409);
+  const after = (await lateGuess.json()).room;
+  assert.equal(after.game.guessBank.red, 2); assert.ok(after.game.cards.every((c: {revealed:boolean}) => !c.revealed));
+  assert.deepEqual(after.selections, {});
+});
+
+test('SQLite restart preserves the deadline and returning clients cannot reset it', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'field-office-clock-'));
+  const filename = join(directory, 'rooms.sqlite');
+  let store = new SqliteRoomStore(filename, resolve('drizzle'));
+  try {
+    const f = await timedFixture(store);
+    store.close(); store = new SqliteRoomStore(filename, resolve('drizzle'));
+    let now = 1089999;
+    const restarted = createApi(store, { now: () => now });
+    const response = await restarted(request('/api/rooms/TMR234', 'GET', undefined, f.tokens[1]));
+    assert.equal((await response.json()).room.stageDeadlineAt, 1090000);
+    now = 1090000;
+    const expired = await restarted(request('/api/rooms/TMR234', 'GET', undefined, f.tokens[1]));
+    assert.equal((await expired.json()).room.game.activeTeam, 'blue');
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
 });
 
 test('five independent player sessions share a room, enforce permissions, and record a round once', async () => {
@@ -137,4 +214,62 @@ test('LAN room sessions persist in SQLite across server restarts', async () => {
     assert.equal(restored.status, 200);
     assert.equal((await restored.json()).room.players[0].name, 'Persistent host');
   } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+
+test('independent lobby sessions keep chosen roles through start and can swap only before the round', async () => {
+  const api = createApi(new MemoryRoomStore());
+  const hosted = await (await api(request('/api/rooms', 'POST', { name: 'Role host' }))).json();
+  const sessions: Session[] = [hosted.credentials]; const code = hosted.credentials.code;
+  for (const name of ['Red guest', 'Blue spy', 'Blue guest']) {
+    sessions.push((await (await api(request(`/api/rooms/${code}/join`, 'POST', { name }))).json()).credentials);
+  }
+  const view = async (s: Session) => (await (await api(request(`/api/rooms/${code}`, 'GET', undefined, s.token))).json()).room as RoomView;
+  let serial = 0;
+  const send = async (s: Session, command: RoomCommand, revision?: number) => api(request(`/api/rooms/${code}/commands`, 'POST', {
+    command, expectedRevision: revision ?? (await view(s)).revision, commandId: `lobby-role-command-${++serial}`,
+  }, s.token));
+  for (let i = 0; i < sessions.length; i++) {
+    assert.equal((await send(sessions[i], { type: 'set-team', team: i < 2 ? 'red' : 'blue' })).status, 200);
+    assert.equal((await send(sessions[i], { type: 'lock-team', locked: true })).status, 200);
+  }
+  const revision = (await view(sessions[0])).revision;
+  const race = await Promise.all(sessions.slice(0, 2).map(s => send(s, { type: 'set-role', role: 'spymaster' }, revision)));
+  assert.deepEqual(race.map(r => r.status).sort(), [200, 400]);
+  assert.equal((await send(sessions[2], { type: 'set-role', role: 'spymaster' })).status, 200);
+  for (const s of sessions) assert.equal((await send(s, { type: 'lock-role', locked: true })).status, 200);
+  const chosen = (await view(sessions[0])).players;
+  assert.equal((await send(sessions[0], { type: 'start-match' })).status, 200);
+  for (const s of sessions) {
+    const room = await view(s); assert.deepEqual(room.players, chosen); assert.equal(room.phase, 'roles');
+  }
+  const oldSpy = sessions.find(s => chosen.find(p => p.id === s.playerId)?.team === 'red' && chosen.find(p => p.id === s.playerId)?.role === 'spymaster')!;
+  const newSpy = sessions.slice(0, 2).find(s => s.playerId !== oldSpy.playerId)!;
+  assert.equal((await send(oldSpy, { type: 'set-role', role: 'operative' })).status, 200);
+  assert.equal((await send(newSpy, { type: 'set-role', role: 'spymaster' })).status, 200);
+  assert.equal((await send(sessions[0], { type: 'start-round' })).status, 400);
+  for (const s of [oldSpy, newSpy]) assert.equal((await send(s, { type: 'lock-role', locked: true })).status, 200);
+  assert.equal((await send(sessions[0], { type: 'start-round' })).status, 200);
+  assert.ok((await view(oldSpy)).game!.cards.every(c => c.identity === null));
+  assert.ok((await view(newSpy)).game!.cards.every(c => c.identity !== null));
+  assert.equal((await send(oldSpy, { type: 'set-role', role: 'spymaster' })).status, 409);
+});
+
+
+test('team-area joins rebase atomically and affect only the authenticated player', async () => {
+  const api = createApi(new MemoryRoomStore());
+  const host = (await (await api(request('/api/rooms', 'POST', { name: 'Area host' }))).json()).credentials as Session;
+  const guest = (await (await api(request(`/api/rooms/${host.code}/join`, 'POST', { name: 'Area guest' }))).json()).credentials as Session;
+  const join = (s: Session, team: 'red' | 'blue', commandId: string) => api(request(`/api/rooms/${host.code}/commands`, 'POST', {
+    expectedRevision: 1, commandId, command: { type: 'join-team', team, playerId: host.playerId },
+  }, s.token));
+  const responses = await Promise.all([join(host, 'red', 'area-host-join'), join(guest, 'blue', 'area-guest-join')]);
+  assert.deepEqual(responses.map(r => r.status), [200, 200]);
+  const room = (await (await api(request(`/api/rooms/${host.code}`, 'GET', undefined, host.token))).json()).room as RoomView;
+  assert.equal(room.players.find(p => p.id === host.playerId)!.team, 'red');
+  assert.equal(room.players.find(p => p.id === guest.playerId)!.team, 'blue');
+  assert.ok(room.players.every(p => p.teamLocked)); assert.equal(room.players.length, 2);
+  assert.equal((await join(guest, 'red', 'area-switch-team')).status, 200);
+  const final = (await (await api(request(`/api/rooms/${host.code}`, 'GET', undefined, host.token))).json()).room as RoomView;
+  assert.equal(final.players.length, 2); assert.ok(final.players.every(p => p.team === 'red' && p.teamLocked));
 });
