@@ -10,7 +10,7 @@
     "start": "expo start",
     "ios": "expo start --ios",
     "android": "expo start --android",
-    "test": "tsx --test packages/games/codenames/engine/*.test.ts",
+    "test": "tsx --test packages/games/codenames/engine/*.test.ts packages/platform/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

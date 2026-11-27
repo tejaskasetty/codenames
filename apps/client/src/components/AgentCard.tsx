@@ -7,10 +7,11 @@ import { AgentArt, Icon } from './Marks';
 interface Props {
   card: CardView; index: number; height: number; width: number; theme: Theme; dark: boolean;
   selected: boolean; interactive: boolean; reducedMotion: boolean; gameId: string;
+  selectionOrder?: number; accent: string;
   onSelect: () => void;
 }
 
-export function AgentCard({ card, index, height, width, theme: t, dark, selected, interactive, reducedMotion, gameId, onSelect }: Props) {
+export function AgentCard({ card, index, height, width, theme: t, dark, selected, selectionOrder, accent, interactive, reducedMotion, gameId, onSelect }: Props) {
   const deal = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
   const flip = useRef(new Animated.Value(card.revealed ? 1 : 0)).current;
   const [hover, setHover] = useState(false);
@@ -40,10 +41,10 @@ export function AgentCard({ card, index, height, width, theme: t, dark, selected
       { rotate: deal.interpolate({ inputRange: [0, 1], outputRange: [`${(index % 3 - 1) * 5}deg`, '0deg'] }) }] }}>
     <Pressable testID={`card-${card.word.toLowerCase()}`} onPress={onSelect} disabled={!interactive}
       onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
-      accessibilityRole="button" accessibilityLabel={`${card.word}${card.revealed ? `, revealed ${label.toLowerCase()}` : face ? `, ${label.toLowerCase()}` : ''}${selected ? ', selected' : ''}`}
+      accessibilityRole="button" accessibilityLabel={`${card.word}${card.revealed ? `, revealed ${label.toLowerCase()}` : face ? `, ${label.toLowerCase()}` : ''}${selected ? `, selected ${selectionOrder}` : ''}`}
       accessibilityState={{ selected, disabled: !interactive }}
       style={{ flex: 1, transform: [{ translateY: selected ? -5 : hover && interactive && !reducedMotion ? -3 : 0 }] }}>
-      <Animated.View aria-hidden={card.revealed} accessibilityElementsHidden={card.revealed} importantForAccessibility={card.revealed ? 'no-hide-descendants' : 'auto'} style={[styles.face, { backgroundColor: wash, borderColor: selected ? t.red : face ? faceInk + '55' : '#d3cebf',
+      <Animated.View aria-hidden={card.revealed} accessibilityElementsHidden={card.revealed} importantForAccessibility={card.revealed ? 'no-hide-descendants' : 'auto'} style={[styles.face, { backgroundColor: wash, borderColor: selected ? accent : face ? faceInk + '55' : '#d3cebf',
         borderWidth: selected ? 2 : 1, boxShadow: selected ? `0 7px 14px ${t.shadow}24` : `0 3px 0 ${dark ? '#111a15' : '#d5d0c1'}, 0 5px 9px ${t.shadow}0a`,
         transform: [{ perspective: 900 }, { rotateY: flip.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '180deg'] }) }],
       }]}>
@@ -52,7 +53,7 @@ export function AgentCard({ card, index, height, width, theme: t, dark, selected
         </View>}
         <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65} style={[styles.word, { fontSize: wordSize, letterSpacing: compact ? 0 : 0.7, color: faceInk, marginTop: compact ? 0 : 3 }]}>{card.word}</Text>
         {!compact && <View style={styles.cardBottom}><View style={{ height: 1, width: 15, backgroundColor: faceInk, opacity: 0.15 }}/><Text style={[styles.micro, { color: faceInk, opacity: face ? 0.8 : 0.38, fontSize: 8, letterSpacing: 1.1 }]}>{label}</Text><View style={{ height: 1, width: 15, backgroundColor: faceInk, opacity: 0.15 }}/></View>}
-        {selected && <View style={[styles.selected, { backgroundColor: t.red }]}><Icon name="check" size={12} color="#fff"/></View>}
+        {selected && <View style={[styles.selected, { backgroundColor: accent }]}><Text style={{ color: dark ? '#1c2422' : '#fff8e9', fontFamily: fonts.mono, fontSize: 11, fontWeight: '700' }}>{selectionOrder}</Text></View>}
         {compact && face && <View style={{ position: 'absolute', bottom: 5, width: 15, height: 2, backgroundColor: faceInk, opacity: 0.65 }}/>}
       </Animated.View>
       <Animated.View aria-hidden={!card.revealed} accessibilityElementsHidden={!card.revealed} importantForAccessibility={!card.revealed ? 'no-hide-descendants' : 'auto'} style={[styles.face, { borderColor: revealedColor, backgroundColor: revealedColor,

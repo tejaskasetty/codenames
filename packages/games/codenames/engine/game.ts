@@ -5,7 +5,7 @@ export type Role = 'operative' | 'spymaster';
 export type Identity = Team | 'neutral' | 'assassin';
 export type Phase = 'clue' | 'guess' | 'finished';
 export interface Card { id: string; word: string; identity: Identity; revealed: boolean }
-export interface Clue { word: string; count: number; team: Team; turn: number }
+export interface Clue { word: string; count: number; carriedGuesses: number; team: Team; turn: number }
 export interface LogEntry {
   id: number;
   kind: 'clue' | 'guess' | 'pass' | 'win';
@@ -22,6 +22,8 @@ export interface GameState {
   turn: number;
   clue: Clue | null;
   guessesRemaining: number;
+  guessAllowance: number;
+  guessBank: Record<Team, number>;
   winner: Team | null;
   finishReason: 'agents' | 'assassin' | null;
   history: LogEntry[];
@@ -62,7 +64,8 @@ export function createGame(random: () => number = Math.random, startingTeam: Tea
       id: `card-${i}`, word, identity: identities[i], revealed: false,
     })),
     activeTeam: startingTeam, startingTeam, phase: 'clue', turn: 1,
-    clue: null, guessesRemaining: 0, winner: null, finishReason: null, history: [],
+    clue: null, guessesRemaining: 0, guessAllowance: 0, guessBank: { red: 0, blue: 0 },
+    winner: null, finishReason: null, history: [],
   };
 }
 
@@ -95,7 +98,20 @@ function finish(state: GameState, winner: Team, reason: 'agents' | 'assassin'): 
 
 function nextTurn(state: GameState): GameState {
   return { ...state, activeTeam: otherTeam(state.activeTeam), turn: state.turn + 1,
-    phase: 'clue', clue: null, guessesRemaining: 0 };
+    phase: 'clue', clue: null, guessesRemaining: 0, guessAllowance: 0,
+    guessBank: { ...state.guessBank, [state.activeTeam]: state.guessesRemaining } };
+}
+
+/** Validates a staged queue before the first reveal. Selection itself spends nothing. */
+export function validateSelection(state: GameView | GameState, ids: readonly string[], role: Role): void {
+  if (role !== 'operative' || state.phase !== 'guess') throw new RuleError('Only operatives can select contacts after a clue.');
+  if (ids.length === 0) throw new RuleError('Select at least one contact.');
+  if (ids.length > state.guessesRemaining) throw new RuleError(`You have ${state.guessesRemaining} guesses available.`);
+  if (new Set(ids).size !== ids.length) throw new RuleError('Each contact can only be selected once.');
+  for (const id of ids) {
+    const card = state.cards.find(candidate => candidate.id === id);
+    if (!card || card.revealed) throw new RuleError('Select only unrevealed contacts on this table.');
+  }
 }
 
 /** Pure rules boundary. Transport/server implementations can reuse it unchanged. */
@@ -111,15 +127,18 @@ export function applyAction(state: GameState, action: GameAction, role: Role): G
       throw new RuleError('Choose a number up to your remaining agents.');
     if (state.cards.some(card => !card.revealed && card.word === word))
       throw new RuleError('Your clue cannot be an unrevealed word on the table.');
-    const clue = { word, count: action.count, team: state.activeTeam, turn: state.turn };
-    return log({ ...state, clue, phase: 'guess', guessesRemaining: action.count + 1 }, {
+    const carriedGuesses = state.guessBank[state.activeTeam];
+    const allowance = action.count + carriedGuesses;
+    const clue = { word, count: action.count, carriedGuesses, team: state.activeTeam, turn: state.turn };
+    return log({ ...state, clue, phase: 'guess', guessesRemaining: allowance, guessAllowance: allowance,
+      guessBank: { ...state.guessBank, [state.activeTeam]: 0 } }, {
       kind: 'clue', team: state.activeTeam, text: `${word} · ${action.count}`,
     });
   }
   if (role !== 'operative') throw new RuleError('Switch to operative view to make a guess.');
   if (state.phase !== 'guess') throw new RuleError('Wait for your spymaster to send a clue.');
   if (action.type === 'end-turn') return nextTurn(log(state, {
-    kind: 'pass', team: state.activeTeam, text: 'Ended the turn.',
+    kind: 'pass', team: state.activeTeam, text: `Ended the turn. ${state.guessesRemaining} unused guesses banked.`,
   }));
   const card = state.cards.find(candidate => candidate.id === action.cardId);
   if (!card) throw new RuleError('That card is not on the table.');

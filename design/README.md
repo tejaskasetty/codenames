@@ -17,7 +17,7 @@ Revealed cards use consistent red `#A5483A`, blue `#3A6175`, bystander `#B3A382`
 
 ## Saved mockups
 
-`mockups/` contains browser captures of the implemented prototype, rather than speculative screens. Names identify the viewport/theme/role or interaction. They record the opening ORBIT · 2 board and selected/revealed contacts. The desktop capture viewport is 1440 × 1050; phone captures use 390 × 844. Captures reflect those viewports; the live screen can scroll.
+`mockups/revision-2/` contains the current lobby and multi-selection flow, including aligned clue tickets and cumulative guess counts. The original six captures at `mockups/` are preserved as the first design study (the seeded ORBIT · 2 table). Names identify viewport/theme/role or interaction. The desktop capture viewport is 1440 × 1050; phone captures use 390 × 844. Captures reflect those viewports; the live screen can scroll.
 
 These are visual references. The interactive source remains authoritative for game rules, animation and responsive behavior. Refresh captures when the design changes.
 
@@ -48,9 +48,15 @@ The web font stylesheet is a progressive enhancement from Google Fonts; system f
 - Deal: 560ms per card, 25ms stagger, eased overshoot, a 45px rise and slight rotation.
 - Select/hover: 5px/3px lift and layered shadow.
 - Reveal: 640ms vertical-axis 3D flip with hidden back faces.
-- Clue: a small spring arrival and a one-degree paper-ticket tilt.
+- Clue: a horizontal, stationary paper ticket with a fixed-width count area and divider. The original tilt was removed after visual feedback about alignment.
 - Rematch: new board/identities with a fresh staggered deal and alternating starting team.
 - System reduced motion is respected; the field manual also exposes an override. Reduced motion removes dealing/flipping movement.
+
+## Team setup and selection
+
+The lobby uses the same paper, team washes, serif headings and original marks as the board. It includes name entry, explicit team/role choices, readiness checks and editable rosters. The game starts only when each side has a spymaster and an operative. The local-only joining model is stated beneath the start controls.
+
+Numbered selection badges and the ordered contact list show the reveal sequence. Selection is capped at the actual guess balance. The primary action confirms all selected contacts; a wrong reveal ends the queue. Touch layouts have a confirmation dock. Numeric available/total counts and a new-clue-plus-carried-over breakdown replace the fixed decorative pips.
 
 ## Regenerate exports
 

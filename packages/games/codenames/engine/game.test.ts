@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { applyAction, createGame, createOpeningGame, projectGame, remainingAgents, RuleError, type GameState, type Identity, type Team } from './game';
+import { applyAction, createGame, createOpeningGame, projectGame, remainingAgents, RuleError, validateSelection, type GameState, type Identity, type Team } from './game';
 import { LocalGameSession } from '../../../multiplayer/session';
 
 function seeded(seed: number) { return () => { seed = Math.imul(seed, 1664525) + 1013904223 | 0; return (seed >>> 0) / 4294967296; }; }
@@ -39,15 +39,13 @@ test('operative projection conceals every unrevealed identity; spymaster sees th
   assert.equal(game.cards.filter(c => c.revealed).length, 0, 'rule application must not mutate the previous state');
 });
 
-test('correct contacts decrement scores and allow the clue number plus one guesses', () => {
+test('correct contacts consume exactly the clue allowance with no extra +1', () => {
   let game = createOpeningGame();
-  assert.equal(game.guessesRemaining, 3);
-  game = contact(game, 'red');
   assert.equal(game.guessesRemaining, 2);
-  assert.equal(remainingAgents(game, 'red'), 8);
-  assert.equal(game.activeTeam, 'red');
   game = contact(game, 'red');
   assert.equal(game.guessesRemaining, 1);
+  assert.equal(remainingAgents(game, 'red'), 8);
+  assert.equal(game.activeTeam, 'red');
   game = contact(game, 'red');
   assert.equal(game.activeTeam, 'blue');
   assert.equal(game.phase, 'clue');
@@ -111,11 +109,11 @@ test('end turn passes to the other team and allows a new clue', () => {
   assert.equal(game.clue, null);
   game = applyAction(game, { type: 'clue', word: 'MYSTERY', count: 3 }, 'spymaster');
   assert.equal(game.clue?.team, 'blue');
-  assert.equal(game.guessesRemaining, 4);
+  assert.equal(game.guessesRemaining, 3);
 });
 
 test('local session emits changes, keeps stable projections, and rematches with alternating starters', () => {
-  const session = new LocalGameSession();
+  const session = new LocalGameSession(createOpeningGame());
   let notifications = 0;
   const unsubscribe = session.subscribe(() => notifications++);
   const before = session.getView('operative');
@@ -129,8 +127,62 @@ test('local session emits changes, keeps stable projections, and rematches with 
   assert.equal(next.phase, 'clue');
   assert.equal(next.remaining.blue, 9);
   assert.equal(next.history.length, 0);
+  assert.deepEqual(next.guessBank, { red: 0, blue: 0 });
   assert.ok(next.cards.every(c => !c.revealed && c.identity === null));
   unsubscribe(); session.rematch();
   assert.equal(notifications, 2);
   assert.equal(session.getView('operative').startingTeam, 'red');
+});
+
+test('unused guesses accumulate separately per team and are added without an extra bonus', () => {
+  let game = createOpeningGame();
+  game = contact(game, 'red');
+  game = applyAction(game, { type: 'end-turn' }, 'operative');
+  assert.deepEqual(game.guessBank, { red: 1, blue: 0 });
+  game = applyAction(game, { type: 'clue', word: 'MYSTERY', count: 3 }, 'spymaster');
+  assert.equal(game.guessesRemaining, 3);
+  game = applyAction(game, { type: 'end-turn' }, 'operative');
+  assert.deepEqual(game.guessBank, { red: 1, blue: 3 });
+  game = applyAction(game, { type: 'clue', word: 'CONNECTION', count: 2 }, 'spymaster');
+  assert.equal(game.guessesRemaining, 3);
+  assert.equal(game.guessAllowance, 3);
+  assert.equal(game.clue?.carriedGuesses, 1);
+  assert.deepEqual(game.guessBank, { red: 0, blue: 3 });
+  game = applyAction(game, { type: 'end-turn' }, 'operative');
+  assert.deepEqual(game.guessBank, { red: 3, blue: 3 });
+  game = applyAction(game, { type: 'clue', word: 'FABRIC', count: 2 }, 'spymaster');
+  assert.equal(game.guessesRemaining, 5);
+  assert.equal(game.clue?.carriedGuesses, 3);
+});
+
+test('a wrong contact spends one guess and banks the unused balance', () => {
+  const game = contact(createOpeningGame(), 'neutral');
+  assert.equal(game.activeTeam, 'blue');
+  assert.equal(game.guessBank.red, 1);
+  assert.equal(game.guessesRemaining, 0);
+});
+
+test('selection accepts multiple contacts up to the budget without spending guesses', () => {
+  const game = createOpeningGame();
+  validateSelection(game, ['card-0', 'card-6'], 'operative');
+  assert.equal(game.guessesRemaining, 2);
+  assert.ok(game.cards.every(card => !card.revealed));
+  for (const ids of [[], ['card-0', 'card-6', 'card-3'], ['card-0', 'card-0'], ['missing']])
+    assert.throws(() => validateSelection(game, ids, 'operative'), RuleError);
+  assert.throws(() => validateSelection(game, ['card-0'], 'spymaster'), RuleError);
+  const next = contact(game, 'red');
+  assert.throws(() => validateSelection(next, ['card-0'], 'operative'), RuleError);
+});
+
+test('starting a fresh session clears accumulated banks, scores and history', () => {
+  const session = new LocalGameSession(createOpeningGame());
+  session.dispatch({ type: 'end-turn' }, 'operative');
+  assert.equal(session.getView('operative').guessBank.red, 2);
+  session.start();
+  const game = session.getView('operative');
+  assert.equal(game.phase, 'clue');
+  assert.equal(game.startingTeam, 'red');
+  assert.deepEqual(game.guessBank, { red: 0, blue: 0 });
+  assert.equal(game.guessesRemaining, 0);
+  assert.equal(game.history.length, 0);
 });

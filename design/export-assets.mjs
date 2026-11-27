@@ -14,8 +14,8 @@ await mkdir(new URL('artwork/', base), { recursive: true });
 const tokens = {
   title: 'The Field Office', version: '0.1.0', themes, cardReveal,
   typography: { editorial: 'Georgia / system serif', interface: 'DM Sans / system sans-serif', metadata: 'Courier / monospace' },
-  layout: { maxWidth: 1512, mobileBelow: 760, stackedBelow: 1080, desktopSidebar: 310, desktopGap: 28, gridColumns: 5 },
-  motion: { dealDurationMs: 560, dealStaggerMs: 25, flipDurationMs: 640, clueSpring: { friction: 7, tension: 90 }, selectedLiftPx: 5, hoverLiftPx: 3 },
+  layout: { maxWidth: 1512, mobileBelow: 760, stackedBelow: 1080, lobbyWideFrom: 1120, desktopSidebar: 310, desktopGap: 28, gridColumns: 5 },
+  motion: { dealDurationMs: 560, dealStaggerMs: 25, flipDurationMs: 640, clueTicket: 'stationary and horizontal', selectedLiftPx: 5, hoverLiftPx: 3 },
 };
 await writeFile(new URL('palettes/color-tokens.json', base), JSON.stringify(tokens, null, 2) + '\n');
 const cssTheme = (selector, colors) => `${selector} {\n${Object.entries(colors).map(([key, value]) => `  --field-${key.replace(/[A-Z]/g, m => '-' + m.toLowerCase())}: ${value};`).join('\n')}\n}`;

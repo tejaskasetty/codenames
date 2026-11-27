@@ -55,6 +55,7 @@
     "maxWidth": 1512,
     "mobileBelow": 760,
     "stackedBelow": 1080,
+    "lobbyWideFrom": 1120,
     "desktopSidebar": 310,
     "desktopGap": 28,
     "gridColumns": 5
@@ -63,10 +64,7 @@
     "dealDurationMs": 560,
     "dealStaggerMs": 25,
     "flipDurationMs": 640,
-    "clueSpring": {
-      "friction": 7,
-      "tension": 90
-    },
+    "clueTicket": "stationary and horizontal",
     "selectedLiftPx": 5,
     "hoverLiftPx": 3
   }

@@ -12,9 +12,13 @@ npm run dev
 
 Open the printed localhost URL. `npm run dev -- --port 5173` selects a port. Other devices on the same Wi-Fi can open the printed Network URL, but **each device has its own independent game**. No multiplayer server is implemented.
 
-The opening board has the clue **ORBIT · 2**, ready for operative guesses. Select a word, then **Confirm contact**. A correct contact leaves the turn open; a bystander or opposing agent ends it. After the turn, pass the device to the next spymaster, open the key, enter a clue and number, then pass back to the operatives. A rematch deals a fresh board and alternates the starting team.
+Before play, add people to Red and Blue teams and choose their roles. Each team needs exactly one spymaster and at least one operative. Names can be moved, reassigned or removed before starting. **Try sample teams** fills a clearly labeled test roster for quick exploration. Team setup is local to the device; other browsers do not join this table.
 
-**New game** begins from clue entry. The game is held in memory; reloading resets the table. Theme preference is saved in the browser when storage is available. Help includes reduced-motion controls and a field manual.
+Start the mission, then pass the device to the first spymaster to give a clue. Operatives can select several unrevealed tiles, up to their available guesses. Numbered badges show reveal order. Confirm the selection to reveal contacts one at a time; a bystander, opposing agent, or assassin stops the queue immediately. Unprocessed selections remain concealed and do not spend guesses.
+
+**Cumulative guesses:** each team receives its new clue count plus its own unused guesses from earlier turns, with no extra +1. Every revealed contact spends one guess. Any unused balance is banked when the turn ends, including after a wrong contact. The clue panel shows the breakdown. A rematch deals a fresh board, alternates the starter, preserves teams and resets both banks.
+
+**New game** begins from clue entry with the existing roster. **View teams** lets you return to setup; starting again deals a fresh board. The game is held in memory; reloading returns to setup. Theme preference and roster are saved in the browser when storage is available. Help includes reduced-motion controls and a field manual.
 
 ## Expo / native development
 
@@ -46,6 +50,7 @@ apps/client/src/theme/                shared light/dark tokens and web enhanceme
 packages/games/codenames/engine/      pure rules, role projections, rule tests
 packages/games/codenames/wordpacks/   independently assembled word pack
 packages/multiplayer/session.ts       session interface and in-memory local adapter
+packages/platform/lobby.ts            roster validation and team readiness
 docs/architecture.md                  boundaries and future multiplayer plan
 design/                              palettes, editable SVG art, UI captures, design notes
 ```

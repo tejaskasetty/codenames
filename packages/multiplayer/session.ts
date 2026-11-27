@@ -1,10 +1,11 @@
-import { applyAction, createGame, createOpeningGame, projectGame, type GameAction, type GameState, type GameView, type Role, type Team } from '../games/codenames/engine/game';
+import { applyAction, createGame, projectGame, type GameAction, type GameState, type GameView, type Role, type Team } from '../games/codenames/engine/game';
 
 /** A future LAN/cloud adapter must implement this interface, not change the UI. */
 export interface GameSession {
   readonly mode: 'local' | 'lan' | 'cloud';
   getView(role: Role): GameView;
   dispatch(action: GameAction, role: Role): void;
+  start(): void;
   rematch(): void;
   subscribe(listener: () => void): () => void;
 }
@@ -12,9 +13,14 @@ export interface GameSession {
 /** In-memory only. Both roles share one trusted device; this is not multiplayer. */
 export class LocalGameSession implements GameSession {
   readonly mode = 'local' as const;
-  private state: GameState = createOpeningGame();
+  private state: GameState;
   private listeners = new Set<() => void>();
-  private views: Record<Role, GameView> = this.makeViews();
+  private views: Record<Role, GameView>;
+
+  constructor(initialState: GameState = createGame()) {
+    this.state = initialState;
+    this.views = this.makeViews();
+  }
 
   private makeViews() { return {
     operative: projectGame(this.state, 'operative'),
@@ -23,6 +29,7 @@ export class LocalGameSession implements GameSession {
   private emit() { this.views = this.makeViews(); this.listeners.forEach(listener => listener()); }
   getView = (role: Role) => this.views[role];
   dispatch = (action: GameAction, role: Role) => { this.state = applyAction(this.state, action, role); this.emit(); };
+  start = () => { this.state = createGame(); this.emit(); };
   rematch = () => {
     const nextStarter: Team = this.state.startingTeam === 'red' ? 'blue' : 'red';
     this.state = createGame(Math.random, nextStarter); this.emit();
