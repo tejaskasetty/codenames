@@ -124,6 +124,29 @@ export function validateSelection(state: GameView | GameState, ids: readonly str
   }
 }
 
+/** Small, deterministic spelling checks; related meanings remain valid clues. */
+function clueWordForms(word: string): Set<string> {
+  const forms = new Set([word]);
+  const addStem = (stem: string, silentE = false) => {
+    if (stem.length < 3) return;
+    forms.add(stem);
+    if (silentE) forms.add(stem + 'E');
+    // Handles doubled consonants in endings, including a repeated-letter typo.
+    forms.add(stem.replace(/([B-DF-HJ-NP-TV-Z])\1+/g, '$1'));
+  };
+  if (word.endsWith('S') && !word.endsWith('SS')) addStem(word.slice(0, -1));
+  if (/(CH|SH|S|X|Z)ES$/.test(word)) addStem(word.slice(0, -2));
+  if (word.endsWith('IES') || word.endsWith('IED')) addStem(word.slice(0, -3) + 'Y');
+  for (const ending of ['ING', 'ED']) {
+    if (!word.endsWith(ending)) continue;
+    const stem = word.slice(0, -ending.length);
+    addStem(stem, true);
+    if (ending === 'ED' && stem.endsWith('I')) addStem(stem.slice(0, -1) + 'Y');
+    if (ending === 'ING' && stem.endsWith('Y')) addStem(stem.slice(0, -1) + 'IE');
+  }
+  return forms;
+}
+
 /** Pure rules boundary. Transport/server implementations can reuse it unchanged. */
 export function applyAction(state: GameState, action: GameAction, role: Role): GameState {
   if (state.phase === 'finished') throw new RuleError('This mission is complete. Start a rematch.');
@@ -135,8 +158,14 @@ export function applyAction(state: GameState, action: GameAction, role: Role): G
     if (word.length > 24) throw new RuleError('Keep your clue to 24 letters or fewer.');
     if (!Number.isInteger(action.count) || action.count < 1 || action.count > remainingAgents(state, state.activeTeam))
       throw new RuleError('Choose a number up to your remaining agents.');
-    if (state.cards.some(card => !card.revealed && card.word === word))
-      throw new RuleError('Your clue cannot be an unrevealed word on the table.');
+    const forms = clueWordForms(word);
+    const conflict = state.cards.find(card => {
+      if (card.revealed) return false;
+      const tableWord = card.word.trim().toUpperCase();
+      return word.includes(tableWord) || tableWord.includes(word) ||
+        [...clueWordForms(tableWord)].some(form => forms.has(form));
+    });
+    if (conflict) throw new RuleError(`Your clue cannot use “${conflict.word}”, part of it, or a common word form while that card is unrevealed.`);
     const carriedGuesses = state.guessBank[state.activeTeam];
     const allowance = action.count + carriedGuesses;
     const clue = { word, count: action.count, carriedGuesses, team: state.activeTeam, turn: state.turn };

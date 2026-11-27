@@ -23,6 +23,6 @@ export function WaitingRoom({ client, connection, theme: t, dark, onToggleTheme 
     </View>
     <View style={[s.panel, { borderColor: t.line, gap: 12 }]}><Label color={t.secondary}>MATCH IN PROGRESS · ROUND {room.round}</Label><Text style={{ color: t.ink, fontFamily: fonts.serif, fontSize: 28 }}>Red {room.score.red} · Blue {room.score.blue}</Text><Text style={[s.body, { color: t.secondary, fontSize: 14 }]}>Your seat, role selection and board appear automatically after admission. The current board stays private while you wait.</Text></View>
     <Text style={[s.body, { color: t.secondary }]}>{connection.status === 'connected' ? 'Connected · checking your place in the queue' : 'Reconnecting…'}</Text>
-    <ActionButton theme={t} secondary onPress={client.suspend}>Back to menu</ActionButton>
+    <ActionButton theme={t} secondary disabled={connection.busy} onPress={client.suspend}>Back to menu</ActionButton>
   </View></ScrollView>;
 }

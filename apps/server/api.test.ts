@@ -373,3 +373,87 @@ test('soft timer polls and server restart preserve overdue stages and accept lat
     assert.equal(passed.stageDeadlineAt, now + 90000); assert.ok(passed.game!.history.every(h => h.kind !== 'timeout'));
   } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
 });
+
+
+test('embedded card clues are rejected by the API without changing the turn or deadline', async () => {
+  const f = await timedFixture();
+  const before = (await (await f.api(request('/api/rooms/TMR234', 'GET', undefined, f.tokens[0]))).json()).room as RoomView;
+  const cardWord = f.room.game!.cards[0].word;
+  let serial = 0;
+  for (const word of [cardWord + 'ISH', cardWord.slice(0, -1)]) {
+    const response = await f.api(request('/api/rooms/TMR234/commands', 'POST', {
+      expectedRevision: before.revision, commandId: `invalid-embedded-clue-${++serial}`,
+      command: { type: 'game', action: { type: 'clue', word, count: 2 } },
+    }, f.tokens[0]));
+    assert.equal(response.status, 400);
+    assert.ok((await response.json()).error.includes(cardWord));
+    const after = (await (await f.api(request('/api/rooms/TMR234', 'GET', undefined, f.tokens[0]))).json()).room;
+    assert.deepEqual(after, before);
+  }
+  const valid = await f.api(request('/api/rooms/TMR234/commands', 'POST', {
+    expectedRevision: before.revision, commandId: 'valid-clue-after-rejection',
+    command: { type: 'game', action: { type: 'clue', word: 'CONNECTION', count: 2 } },
+  }, f.tokens[0]));
+  assert.equal(valid.status, 200); assert.equal((await valid.json()).room.game.phase, 'guess');
+});
+
+
+test('leaving an unlocked lobby seat releases only the authenticated name and transfers hosting', async () => {
+  const api = createApi(new MemoryRoomStore());
+  const host = (await (await api(request('/api/rooms', 'POST', { name: 'Leave host' }))).json()).credentials as Session;
+  const joinPlayer = async (name: string) => (await (await api(request(`/api/rooms/${host.code}/join`, 'POST', { name }))).json()).credentials as Session;
+  const guest = await joinPlayer('Guest'); const other = await joinPlayer('Other');
+  assert.equal((await api(request(`/api/rooms/${host.code}/leave`, 'POST'))).status, 401);
+  const left = await api(request(`/api/rooms/${host.code}/leave`, 'POST', { playerId: host.playerId }, guest.token));
+  assert.equal(left.status, 200); assert.deepEqual(await left.json(), { seatReserved: false });
+  assert.equal((await api(request(`/api/rooms/${host.code}`, 'GET', undefined, guest.token))).status, 401);
+  const roster = (await (await api(request(`/api/rooms/${host.code}`, 'GET', undefined, host.token))).json()).room.players;
+  assert.deepEqual(roster.map((p: {id: string}) => p.id), [host.playerId, other.playerId]);
+  assert.equal((await api(request(`/api/rooms/${host.code}/join`, 'POST', { name: 'Other' }))).status, 400);
+  const returned = await joinPlayer('Guest'); assert.notEqual(returned.playerId, guest.playerId);
+  await api(request(`/api/rooms/${host.code}/leave`, 'POST', undefined, host.token));
+  const transferred = (await (await api(request(`/api/rooms/${host.code}`, 'GET', undefined, other.token))).json()).room;
+  assert.equal(transferred.hostId, other.playerId); assert.ok(!transferred.players.some((p: {id: string}) => p.id === host.playerId));
+});
+
+test('match seats and locked waiting requests remain reserved, while unlocked waiting names are released', async () => {
+  const f = await timedFixture();
+  for (const token of f.tokens) {
+    const response = await f.api(request('/api/rooms/TMR234/leave', 'POST', undefined, token));
+    assert.deepEqual(await response.json(), { seatReserved: true });
+    assert.equal((await f.api(request('/api/rooms/TMR234', 'GET', undefined, token))).status, 200);
+  }
+  let guest = await (await f.api(request('/api/rooms/TMR234/join', 'POST', { name: 'Waiting guest' }))).json();
+  const leave = await f.api(request('/api/rooms/TMR234/leave', 'POST', undefined, guest.credentials.token));
+  assert.deepEqual(await leave.json(), { seatReserved: false });
+  guest = await (await f.api(request('/api/rooms/TMR234/join', 'POST', { name: 'Waiting guest' }))).json();
+  let serial = 0;
+  for (const command of [{ type: 'set-team', team: 'blue' }, { type: 'lock-team', locked: true }]) {
+    const current = (await (await f.api(request('/api/rooms/TMR234', 'GET', undefined, guest.credentials.token))).json()).room;
+    assert.equal((await f.api(request('/api/rooms/TMR234/commands', 'POST', {
+      command, expectedRevision: current.revision, commandId: `waiting-leave-${++serial}`,
+    }, guest.credentials.token))).status, 200);
+  }
+  assert.deepEqual(await (await f.api(request('/api/rooms/TMR234/leave', 'POST', undefined, guest.credentials.token))).json(), { seatReserved: true });
+  const after = (await (await f.api(request('/api/rooms/TMR234', 'GET', undefined, guest.credentials.token))).json()).room;
+  assert.equal(after.game, null); assert.equal(after.queue.length, 1); assert.equal(after.queue[0].team, 'blue');
+  assert.equal(after.stageDeadlineAt, f.room.stageDeadlineAt);
+});
+
+test('an empty public lobby is hidden and can be rejoined after SQLite restart with a new host session', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'field-office-leave-')); const filename = join(directory, 'rooms.sqlite');
+  let store = new SqliteRoomStore(filename, resolve('drizzle'));
+  try {
+    let api = createApi(store);
+    const hosted = await (await api(request('/api/rooms', 'POST', { name: 'Returning host', visibility: 'public' }))).json();
+    const { code, token } = hosted.credentials;
+    assert.deepEqual(await (await api(request(`/api/rooms/${code}/leave`, 'POST', undefined, token))).json(), { seatReserved: false });
+    assert.deepEqual((await (await api(request('/api/rooms'))).json()).rooms, []);
+    store.close(); store = new SqliteRoomStore(filename, resolve('drizzle')); api = createApi(store);
+    const joined = await (await api(request(`/api/rooms/${code}/join`, 'POST', { name: 'Returning host' }))).json();
+    assert.equal(joined.room.code, code); assert.equal(joined.room.hostId, joined.credentials.playerId);
+    assert.notEqual(joined.credentials.playerId, hosted.credentials.playerId); assert.equal(joined.room.players.length, 1);
+    assert.equal((await api(request(`/api/rooms/${code}`, 'GET', undefined, token))).status, 401);
+    assert.equal((await (await api(request('/api/rooms'))).json()).rooms[0].code, code);
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});

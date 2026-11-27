@@ -1,3 +1,4 @@
+import { HOST_RECOVERY_MS, INACTIVE_ROOM_MESSAGE, hostRecovery, maintainRoomPresence, playerOnline, presenceView, roomIdleClosesAt, type PresenceSnapshot, type RoomPresenceView } from './presence';
 import { applyAction, createGame, expireStage, otherTeam, projectGame, validateSelection, type GameAction, type GameState, type GameView, type Role, type Team } from '../games/codenames/engine/game';
 
 export type TimerMode = 'soft' | 'strict';
@@ -35,22 +36,26 @@ export interface RoomState {
   queue: QueuedPlayer[];
   timeLimits: TimeLimits; timerMode: TimerMode; stageDeadlineAt: number | null;
   recentCommands: string[]; createdAt: number; expiresAt: number;
+  presenceStartedAt?: number; hostVotes?: Record<string, string>; endedAt?: number | null; endReason?: 'inactive';
+  lastHostChange?: { from: string; to: string; at: number } | null;
 }
-export interface RoomView extends Omit<RoomState, 'players' | 'game' | 'recentCommands' | 'queue'> {
+export interface RoomView extends Omit<RoomState, 'players' | 'game' | 'recentCommands' | 'queue' | 'hostVotes'> {
   players: PublicPlayer[]; game: GameView | null; youId: string; winsNeeded: number;
   queue: PublicQueuedPlayer[];
-  serverNow: number;
+  serverNow: number; presence?: RoomPresenceView;
 }
 /** The unauthenticated directory never projects a board, roster or player session. */
 export interface PublicRoomSummary {
   code: string; hostName: string; playerCount: number; phase: RoomPhase; bestOf: number; round: number;
 }
-export function publicRoomSummary(room: RoomState, now: number): PublicRoomSummary | null {
-  if (roomVisibility(room) !== 'public' || room.expiresAt <= now || room.players.length + (room.queue?.length || 0) >= 40) return null;
+export function publicRoomSummary(room: RoomState, now: number, presence?: PresenceSnapshot): PublicRoomSummary | null {
+  if (room.endedAt != null || presence && now >= roomIdleClosesAt(room, presence, now)) return null;
+  if (roomVisibility(room) !== 'public' || room.expiresAt <= now || room.players.length === 0 || room.players.length + (room.queue?.length || 0) >= 40) return null;
   return { code: room.code, hostName: room.players.find(p => p.id === room.hostId)?.name || 'Host',
     playerCount: room.players.length, phase: room.phase, bestOf: room.bestOf, round: room.round };
 }
 export type RoomCommand =
+  | { type: 'vote-host'; hostId: string; playerId: string }
   | { type: 'join-team'; team: Team }
   | { type: 'set-team'; team: Team }
   | { type: 'lock-team'; locked: boolean }
@@ -83,6 +88,7 @@ export function newRoom(code: string, host: RoomPlayer, now = Date.now(), visibi
   return { code, hostId: host.id, revision: 1, visibility, phase: 'lobby', players: [host], bestOf: 3,
     round: 1, score: { red: 0, blue: 0 }, results: [], matchWinner: null, game: null,
     lastReveal: null, selections: {}, queue: [], timeLimits: { ...DEFAULT_TIME_LIMITS }, timerMode: 'strict', stageDeadlineAt: null,
+    presenceStartedAt: now, hostVotes: {}, endedAt: null, lastHostChange: null,
     recentCommands: [], createdAt: now, expiresAt: now + 24 * 60 * 60 * 1000 };
 }
 
@@ -95,7 +101,7 @@ function startStageClock(room: RoomState, now: number): void {
 
 /** One authoritative transition; normal polling persists it even if nobody acts. */
 export function expireRoomStage(room: RoomState, now = Date.now()): RoomState {
-  if (roomTimerMode(room) === 'soft' || room.phase !== 'playing' || !room.game || room.game.phase === 'finished' ||
+  if (room.endedAt != null || roomTimerMode(room) === 'soft' || room.phase !== 'playing' || !room.game || room.game.phase === 'finished' ||
       room.stageDeadlineAt == null || now < room.stageDeadlineAt) return room;
   const next = { ...room, game: expireStage(room.game), selections: {}, lastReveal: null };
   startStageClock(next, now);
@@ -109,8 +115,22 @@ export function joinRoom(room: RoomState, player: RoomPlayer): RoomState {
   const everyone = [...room.players, ...(room.queue || [])];
   if (everyone.length >= 40) throw new RoomError('This room is full.');
   if (everyone.some(p => p.name.toLocaleLowerCase() === player.name.toLocaleLowerCase())) throw new RoomError('That name is already in this room.');
-  return room.phase === 'lobby' ? { ...room, players: [...room.players, player] }
+  return room.phase === 'lobby' ? { ...room, hostId: room.players.length ? room.hostId : player.id, players: [...room.players, player] }
     : { ...room, queue: [...(room.queue || []), { ...player, approved: false }] };
+}
+/** Leaving the menu releases only an unreserved seat; match participants keep theirs. */
+export function leaveRoom(room: RoomState, actorId: string, now = Date.now()): { room: RoomState; seatReserved: boolean } {
+  const player = room.players.find(p => p.id === actorId);
+  const queued = (room.queue || []).find(p => p.id === actorId);
+  if (!player && !queued) throw new RoomError('Your player session is no longer in this room.', 401);
+  if (queued) return queued.teamLocked ? { room, seatReserved: true }
+    : { room: { ...room, queue: room.queue.filter(p => p.id !== actorId) }, seatReserved: false };
+  if (room.phase !== 'lobby' || player!.teamLocked) return { room, seatReserved: true };
+  const players = room.players.filter(p => p.id !== actorId);
+  const hostId = room.hostId === actorId ? players[0]?.id || '' : room.hostId;
+  return { room: { ...room, players, hostId, hostVotes: hostId !== room.hostId ? {} : room.hostVotes,
+    lastHostChange: hostId && hostId !== room.hostId ? { from: room.hostId, to: hostId, at: now } : room.lastHostChange,
+    selections: Object.fromEntries(Object.entries(room.selections || {}).filter(([id]) => id !== actorId)) }, seatReserved: false };
 }
 export function teamsReady(room: { players: readonly Pick<RoomPlayer, 'team' | 'teamLocked'>[] }) {
   return room.players.length >= 4 && room.players.every(p => p.team !== null && p.teamLocked) &&
@@ -142,7 +162,8 @@ function recordResult(room: RoomState, now: number): void {
 }
 
 /** Server-owned permissions and match state. Actor identity comes from its session token. */
-export function applyRoomCommand(room: RoomState, actorId: string, command: RoomCommand, now = Date.now(), random: () => number = Math.random): RoomState {
+export function applyRoomCommand(room: RoomState, actorId: string, command: RoomCommand, now = Date.now(), random: () => number = Math.random, presence?: PresenceSnapshot): RoomState {
+  if (room.endedAt != null) throw new RoomError(INACTIVE_ROOM_MESSAGE, 410);
   if (['game', 'guess-selection', 'set-selection'].includes(command.type) && expireRoomStage(room, now) !== room)
     throw new RoomError('Time is up. Wait for the updated turn.', 409);
   const next = structuredClone(room);
@@ -173,6 +194,13 @@ export function applyRoomCommand(room: RoomState, actorId: string, command: Room
     if (!player.team) throw new RoomError('Choose a team before choosing your role.');
   };
   switch (command.type) {
+    case 'vote-host': {
+      if (command.hostId !== next.hostId) throw new RoomError('The host changed. Review the room and choose again.', 409);
+      const recovery = presence && hostRecovery(next, presence, now, player.id);
+      if (!recovery?.canChoose) throw new RoomError('Wait for the host reconnect grace period before choosing a replacement.', 409);
+      if (!recovery.candidateIds.includes(command.playerId)) throw new RoomError('Choose a connected player in this room.');
+      next.hostVotes = { ...(next.hostVotes || {}), [player.id]: command.playerId }; break;
+    }
     case 'join-team':
       phase('lobby');
       if (!['red', 'blue'].includes(command.team)) throw new RoomError('Choose Red or Blue.');
@@ -202,7 +230,10 @@ export function applyRoomCommand(room: RoomState, actorId: string, command: Room
       next.timeLimits = { clueSeconds: command.clueSeconds, guessSeconds: command.guessSeconds };
       next.timerMode = command.timerMode ?? roomTimerMode(next); break;
     case 'remove-player':
-      host(); phase('lobby');
+      host();
+      if (next.phase !== 'lobby' && !(next.phase === 'roles' && presence &&
+          !playerOnline(presence, command.playerId, now) && now >= (presence[command.playerId]?.lastSeenAt ?? next.presenceStartedAt ?? now) + HOST_RECOVERY_MS))
+        throw new RoomError('Players can be removed in the lobby, or after staying disconnected before a round.', 409);
       if (command.playerId === next.hostId) throw new RoomError('The host must remain in the room.');
       if (!next.players.some(p => p.id === command.playerId)) throw new RoomError('Player not found.');
       next.players = next.players.filter(p => p.id !== command.playerId); break;
@@ -280,17 +311,18 @@ export function applyRoomCommand(room: RoomState, actorId: string, command: Room
   }
   if (room.game?.id !== next.game?.id || room.game?.turn !== next.game?.turn || room.game?.phase !== next.game?.phase ||
       room.phase !== next.phase || command.type === 'restart-round') startStageClock(next, now);
-  return next;
+  return presence ? maintainRoomPresence(next, presence, now) : next;
 }
 
-export function projectRoom(room: RoomState, playerId: string, now = Date.now()): RoomView {
+export function projectRoom(room: RoomState, playerId: string, now = Date.now(), presence?: PresenceSnapshot): RoomView {
   const waiting = (room.queue || []).find(p => p.id === playerId);
   const player = room.players.find(p => p.id === playerId) || waiting;
   if (!player) throw new RoomError('Your player session is no longer in this room.', 401);
-  const { recentCommands: _commands, players, game, queue, ...rest } = room;
+  const { recentCommands: _commands, hostVotes: _votes, players, game, queue, ...rest } = room;
   return { ...rest, visibility: roomVisibility(room), players: players.map(({ tokenHash: _secret, ...p }) => p), youId: playerId,
     queue: (queue || []).map(({ tokenHash: _secret, ...p }) => p),
     selections: waiting ? {} : Object.fromEntries(Object.entries(room.selections || {}).filter(([id]) => players.some(p => p.id === id && p.team === player.team))),
     timeLimits: roomTimeLimits(room), timerMode: roomTimerMode(room), stageDeadlineAt: room.stageDeadlineAt ?? null, serverNow: now,
+    ...(presence ? { presence: presenceView(room, presence, now, playerId) } : {}),
     winsNeeded: targetWins(room.bestOf), game: game && !waiting ? projectGame(game, player.role) : null };
 }

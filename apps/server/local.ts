@@ -41,4 +41,15 @@ server.listen(port, '0.0.0.0', () => {
   for (const addresses of Object.values(networkInterfaces())) for (const address of addresses || [])
     if (address.family === 'IPv4' && !address.internal) console.log(`LAN: http://${address.address}:${port}`);
 });
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => server.close(() => { store.close(); process.exit(0); }));
+let sweeping = false;
+const sweepRooms = async () => {
+  if (sweeping) return;
+  sweeping = true;
+  try { await api.sweepInactiveRooms(); }
+  catch (error) { console.error('Room activity check failed:', error instanceof Error ? error.message : 'Unknown error'); }
+  finally { sweeping = false; }
+};
+void sweepRooms();
+const activityTimer = setInterval(() => { void sweepRooms(); }, 5000);
+activityTimer.unref();
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => { clearInterval(activityTimer); server.close(() => { store.close(); process.exit(0); }); });

@@ -186,3 +186,48 @@ test('starting a fresh session clears accumulated banks, scores and history', ()
   assert.equal(game.guessesRemaining, 0);
   assert.equal(game.history.length, 0);
 });
+
+
+function clueTable(word: string) {
+  const game = createOpeningGame();
+  return { ...game, phase: 'clue' as const, clue: null, guessesRemaining: 0, guessAllowance: 0,
+    cards: game.cards.map((card, i) => i === 0 ? { ...card, word } : card) };
+}
+
+test('clues reject unrevealed card words embedded anywhere, and parts of a card word', () => {
+  for (const [card, word] of [
+    ['MOON', ' moonlight '], ['MOON', 'HONEYMOON'], ['STONE', 'MILESTONES'],
+    ['HONEY', 'HONEYBEE'], ['STAR', 'START'], ['TELESCOPE', 'SCOPE'],
+    ['MOONLIGHT', 'MOON'], ['STONE', 'TONE'],
+  ]) {
+    const game = clueTable(card); const before = structuredClone(game);
+    assert.throws(() => applyAction(game, { type: 'clue', word, count: 1 }, 'spymaster'), /common word form/);
+    assert.deepEqual(game, before, `${card}/${word} must not change the turn, bank or history`);
+  }
+});
+
+test('clues reject common plural and verb forms, including doubled consonants', () => {
+  for (const [card, word] of [
+    ['CHERRY', 'CHERRIES'], ['CHERRIES', 'CHERRY'], ['BURY', 'BURIED'],
+    ['BURY', 'BURYING'], ['BURY', 'BURRYING'], ['BURIED', 'BURYING'],
+    ['WAVE', 'WAVING'], ['WAVING', 'WAVE'], ['HOP', 'HOPPING'],
+    ['CRY', 'CRIED'], ['LIE', 'LYING'], ['BOTTLE', 'BOTTLING'],
+  ]) assert.throws(() => applyAction(clueTable(card), { type: 'clue', word, count: 1 }, 'spymaster'), RuleError, `${card}/${word}`);
+});
+
+test('clue restrictions cover unrevealed cards of either team, bystanders and the assassin', () => {
+  for (const identity of ['red', 'blue', 'neutral', 'assassin'] as const) {
+    const game = clueTable('SATELLITE');
+    const index = game.cards.findIndex(card => card.identity === identity);
+    game.cards[index] = { ...game.cards[index], word: 'WAVE' };
+    assert.throws(() => applyAction(game, { type: 'clue', word: 'WAVING', count: 1 }, 'spymaster'), RuleError, identity);
+  }
+});
+
+test('related meanings stay valid and revealed card words no longer restrict clues', () => {
+  for (const [card, word] of [['MOON', 'MONDAY'], ['STONE', 'ROCK'], ['BURY', 'FUNERAL']]) {
+    assert.equal(applyAction(clueTable(card), { type: 'clue', word, count: 1 }, 'spymaster').clue!.word, word);
+  }
+  const game = clueTable('BURY'); game.cards[0] = { ...game.cards[0], revealed: true };
+  assert.equal(applyAction(game, { type: 'clue', word: 'BURIED', count: 1 }, 'spymaster').phase, 'guess');
+});

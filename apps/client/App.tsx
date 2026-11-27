@@ -3,6 +3,7 @@ import { AccessibilityInfo, AppState, Appearance, KeyboardAvoidingView, Platform
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { RoomClient } from '../../packages/multiplayer/client';
 import { readRoomInvite, roomInviteUrl } from '../../packages/multiplayer/invites';
+import { HostRecovery } from './src/components/HostRecovery';
 import { RoomEntry } from './src/components/RoomEntry';
 import { MatchLobby } from './src/components/MatchLobby';
 import { GameTable } from './src/components/GameTable';
@@ -25,8 +26,12 @@ export default function App() {
   const [dark, setDark] = useState(initialDark); const [reducedMotion, setReducedMotion] = useState(false);
   useEffect(() => { void client.resume(Platform.OS === 'web' ? readRoomInvite(window.location.href) : undefined); return () => client.dispose(); }, [client]);
   useEffect(() => {
-    if (Platform.OS === 'web') return;
-    const listener = AppState.addEventListener('change', state => { if (state === 'active') void client.refresh(); });
+    if (Platform.OS === 'web') {
+      const away = () => client.setActive(false); const back = () => client.setActive(true);
+      window.addEventListener('pagehide', away); window.addEventListener('pageshow', back);
+      return () => { window.removeEventListener('pagehide', away); window.removeEventListener('pageshow', back); };
+    }
+    const listener = AppState.addEventListener('change', state => { client.setActive(state === 'active'); });
     return () => listener.remove();
   }, [client]);
   useEffect(() => {
@@ -39,6 +44,7 @@ export default function App() {
   const theme = dark ? palette.dark : palette.light;
   const props = { client, connection, theme, dark, onToggleTheme: () => setDark(value => !value) };
   return <SafeAreaProvider><StatusBar barStyle={dark ? 'light-content' : 'dark-content'}/><SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+    {!!connection.room && <HostRecovery client={client} connection={connection} theme={theme}/>}
     {!connection.room ? <RoomEntry {...props}/> : connection.room.queue?.some(p => p.id === connection.room!.youId) ? <WaitingRoom {...props}/> : connection.room.game ? <GameTable {...props} reducedMotion={reducedMotion} onToggleMotion={() => setReducedMotion(value => !value)}/> : <MatchLobby {...props}/>}
   </KeyboardAvoidingView></SafeAreaView></SafeAreaProvider>;
 }

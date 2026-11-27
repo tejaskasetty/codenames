@@ -17,7 +17,7 @@ export function RoomEntry({ client, connection, theme: t, dark, onToggleTheme }:
   const [inviteCode] = useState(() => Platform.OS === 'web' ? readRoomInvite(window.location.href) : '');
   const [roomCode, setRoomCode] = useState(inviteCode);
   const [server, setServer] = useState(connection.serverUrl); const [error, setError] = useState('');
-  useEffect(() => { setServer(value => value || connection.serverUrl); }, [connection.serverUrl]);
+  useEffect(() => { setServer(connection.serverUrl); }, [connection.serverUrl]);
   const [checkingAccess, setCheckingAccess] = useState(false);
   const connect = async (hosting: boolean, publicCode?: string) => {
     if (connection.busy || checkingAccess) return;
@@ -48,11 +48,17 @@ export function RoomEntry({ client, connection, theme: t, dark, onToggleTheme }:
   return <ScrollView keyboardShouldPersistTaps="handled" testID="room-entry" style={{ backgroundColor: t.background }} contentContainerStyle={{ padding: compact ? 16 : 42, paddingTop: compact ? 20 : 29, paddingBottom: 32 }}>
     <View style={{ width: '100%', maxWidth: 1360, alignSelf: 'center' }}>
       <RoomHeader theme={t} dark={dark} onToggleTheme={onToggleTheme} compact={compact}/>
+      {connection.resumable && connection.previousRoom && <View testID="previous-room" style={[s.panel, { marginTop: 24, borderColor: t.blue, backgroundColor: t.blueWash, gap: 12 }]}>
+        <Label color={t.blue}>YOUR PREVIOUS ROOM</Label>
+        <Text accessibilityRole="header" style={{ color: t.ink, fontFamily: fonts.serif, fontSize: 29 }}>Return to room {connection.previousRoom.code}</Text>
+        <Text style={[s.body, { color: t.ink }]}>{connection.previousRoom.name ? `Continue as ${connection.previousRoom.name}. ` : ''}{connection.previousRoom.seatReserved
+          ? 'Your seat, team and role are saved.' : 'Your unlocked seat was released. Join again with the same name if it is still available.'}</Text>
+        <ActionButton theme={t} onPress={() => { void client.rejoin(); }} disabled={connection.busy || connection.status === 'connecting'} icon="radio">Rejoin room {connection.previousRoom.code}</ActionButton>
+      </View>}
       <View style={{ paddingTop: compact ? 30 : 49, paddingBottom: 34, gap: 12 }}><Label color={t.red}>GOOD COMPANY. WELL-KEPT SECRETS.</Label><Text accessibilityRole="header" style={[s.title, { color: t.ink, fontSize: compact ? 39 : 56, lineHeight: compact ? 46 : 65 }]}>One room.{compact ? '\n' : ' '}A thousand connections.</Text><Text style={[s.body, { color: t.secondary, maxWidth: 620 }]}>Host a match, share the code and gather your team. Every device joins the same table.</Text></View>
       {Platform.OS !== 'web' && <View style={[s.panel, { borderColor: t.line, backgroundColor: t.surface, marginBottom: 22 }]}><Label color={t.secondary}>ROOM SERVER</Label><TextInput accessibilityLabel="Room server address" value={server} onChangeText={setServer} autoCapitalize="none" autoCorrect={false} placeholder="https://your-game-site or http://host-ip:8787" placeholderTextColor={t.faint} style={[s.input, { color: t.ink, borderColor: t.line }]}/><Text style={[s.body, { color: t.secondary, fontSize: 12 }]}>Use the same server address as the host. For Wi-Fi play, use the host computer’s LAN address.</Text><ActionButton theme={t} secondary disabled={checkingAccess || connection.busy} onPress={() => { try { client.setServerUrl(server); setServer(client.getSnapshot().serverUrl); setError(''); } catch (caught) { setError((caught as Error).message); } }}>Find public rooms</ActionButton></View>}
       {(connection.error || error) && <Text accessibilityRole="alert" style={[s.body, { color: t.red, marginBottom: 17 }]}>{error || connection.error}</Text>}
       {inviteCode && <View testID="room-invite-banner" style={[s.panel, { borderColor: t.line, backgroundColor: t.blueWash, marginBottom: 22, gap: 7 }]}><Label color={t.blue}>YOU’RE INVITED · ROOM {inviteCode}</Label><Text style={[s.body, { color: t.ink }]}>Your place at the table is one name away.</Text></View>}
-      {connection.resumable && <View style={{ marginBottom: 22 }}><ActionButton theme={t} onPress={() => { void client.resume(); }} disabled={connection.busy || connection.status === 'connecting'} icon="radio">Rejoin your previous room</ActionButton></View>}
       <View style={{ flexDirection: compact ? 'column' : 'row', alignItems: 'stretch', gap: 25 }}>
         {inviteCode ? [joinPanel, hostPanel] : [hostPanel, joinPanel]}
       </View>

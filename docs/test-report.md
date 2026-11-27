@@ -77,3 +77,55 @@ Strict mode automatically passed a zero-time clue stage and a zero-time guessing
 TypeScript, the production web/server build and `git diff --check` passed. Final Android and iOS Metro/Hermes JavaScript exports passed. These exports are not installable APK/IPA builds; the existing APK has not been rebuilt with these changes, and current physical-phone/native OS interactions remain unverified.
 
 The isolated QA server and test tabs were closed. The main local server was restarted on port 8787 with persisted rooms intact. Its public-directory endpoint returned HTTP 200. No hosted site or cloud/mobile build service was changed.
+
+
+## Public-room emphasis, clue checks and rejoining
+
+November 27, 2026. Source: `fc4b16f` plus current local changes.
+
+### Public-room visibility
+
+The directory now has a tinted blue panel, a 29-pixel heading, room-count badge, accented cards and filled Join buttons. Refresh is a secondary text action. Dark/light desktop layouts and the 390 × 844 phone layout were visually checked, with no horizontal overflow. The join behavior is unchanged.
+
+### Clue spelling checks
+
+The server rejects exact unrevealed card words, either direction of literal containment, and common plural/verb forms. Regression cases include MOON/MOONLIGHT, MOON/HONEYMOON, STONE/TONE, CHERRY/CHERRIES, WAVE/WAVING, BURY/BURIED/BURYING, doubled consonants and the repeated-letter example BURRYING. Checks cover cards of either team, bystanders and the assassin. Revealed card words stop restricting clues. These are deterministic spelling checks; they do not adjudicate whether a clue is semantically too obvious.
+
+A live browser in isolated room `2324TQ` rejected MAPLEING for MAPLE with a specific error and kept the clue stage active. A valid CONNECTION clue was then accepted. API tests confirmed rejected clues preserve the full projected room, including revision, deadline, banks and history.
+
+### Leaving and rejoining
+
+All 74 automated tests passed, including authenticated departure, protection of other players' names, unlocked-name release, locked-seat preservation, waiting-player behavior, host transfer, SQLite restart of an empty lobby, saved rejoining after reload, same-name reserved-session resume, safe retry after a lost leave response, and returning to the saved server address.
+
+Four independent browser sessions in `2324TQ` verified removal from the roster after an unlocked departure; rejoining both through the new card and the normal name/code form; reserved role/team locks after reload; and host transfer after an unlocked host left. During play, leaving and rejoining preserved an operative's selected MAPLE card and the original running guessing clock. A full best-of-three match was completed and reset; leaving without relocking then released the name, and rejoining returned to team selection without an error. Names belonging to another current player remain protected by the server tests.
+
+At 390 × 844, solo public host `Phone return` left room `27EDYP`, saw the previous-room card, reloaded the main menu and successfully rejoined the same code as host. The empty public lobby was hidden while vacant. No horizontal overflow or browser console errors were observed in the checked sessions.
+
+### Build and runtime
+
+TypeScript, the production web/server build, Android/iOS Metro/Hermes JavaScript exports and diff whitespace checks passed. The exports are compilation artifacts, not new APK/IPA builds. Physical-phone and native OS interactions were not tested in this pass. Test tabs and the isolated server were closed. The main local server was restarted on port 8787 with these changes and its existing SQLite database. No hosted service was changed.
+
+
+## Host recovery and room inactivity
+
+November 27, 2026. This commit was assembled separately from the concurrent LAN-discovery work and validated in an isolated copy of its exact source.
+
+### Host disconnection and replacement
+
+The server records authenticated player heartbeats separately from game revisions. After a 60-second host grace period, connected admitted players are prompted to choose a new host. A candidate needs a majority of the players still connected. There is one replaceable vote per voter; ties wait for agreement, and waiting players cannot acquire host privileges. If the host returns before a majority is reached, the vote is cancelled. After replacement, the old host rejoins as a regular player with the original team and role.
+
+Atomic activity guards prevent replacing a host whose reconnect races the deciding vote. Hosting preserves the board, selections, score, teams, roles and stage deadline, and grants no spymaster key. Before a round, the host can remove a player who has stayed disconnected for at least 60 seconds so an absent reserved seat can be managed.
+
+Live browser room `3FW83D` verified the initial reconnect grace, prompt cancellation on a quick host return, a fresh grace period on departure, and majority voting. One vote did not transfer hosting; two votes from three connected players elected Recovery Cy. The original host rejoined without host controls and retained the Red team.
+
+### Everyone disconnected
+
+Five minutes without a player heartbeat ends the room, clears its stage deadline and removes it from discovery. A background server sweep applies this even when no player is polling. Saved sessions and new joins receive HTTP 410 with an explicit room-ended message; they cannot revive the room. Anonymous directory requests and invalid sessions do not keep it alive. Existing stored rooms get a fresh migration grace period instead of being closed immediately on upgrade.
+
+In the live browser flow, all four reserved players left `3FW83D`. After 554 seconds offline, both a saved Rejoin attempt and a new-name join were rejected with the room-ended message. The saved rejoin card was cleared. Deterministic boundary tests verify the exact five-minute cutoff, a reconnect just before it, and a heartbeat racing closure.
+
+### Validation
+
+All 92 tests in the isolated commit source passed. They include the earlier clue, lobby, timer, join-queue and rejoining checks, plus vote eligibility, ties, changing votes, host return, player-authenticated presence, disconnected candidates, guard races, pre-round cleanup, and SQLite restart persistence for votes and inactivity deadlines. Presence-only changes are delivered without bumping game revisions, and backgrounding during a command does not leave the resumed client busy.
+
+TypeScript and the production web/server build passed for that isolated source. Android and iOS Metro/Hermes exports also passed; these are JavaScript compilation artifacts, not installable APK/IPA builds. Physical native-device interactions were not tested. No hosted service was changed.

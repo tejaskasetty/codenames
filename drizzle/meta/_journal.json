@@ -8,6 +8,13 @@
       "when": 1795752528726,
       "tag": "0000_curious_scorpion",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795821914678,
+      "tag": "0001_good_norrin_radd",
+      "breakpoints": true
     }
   ]
 }
