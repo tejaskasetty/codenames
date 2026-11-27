@@ -21,7 +21,7 @@ async function authenticate(request: Request, room: RoomState): Promise<RoomPlay
   const bearer = request.headers.get('authorization') || '';
   if (!/^Bearer [a-f0-9]{64}$/.test(bearer)) throw new RoomError('Rejoin this room with your player session.', 401);
   const digest = await hash(bearer.slice(7));
-  const player = room.players.find(p => p.tokenHash === digest);
+  const player = [...room.players, ...(room.queue || [])].find(p => p.tokenHash === digest);
   if (!player) throw new RoomError('This player session is invalid or was removed.', 401);
   return player;
 }

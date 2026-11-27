@@ -5,6 +5,7 @@ import { readRoomInvite, roomInviteUrl } from '../../packages/multiplayer/invite
 import { RoomEntry } from './src/components/RoomEntry';
 import { MatchLobby } from './src/components/MatchLobby';
 import { GameTable } from './src/components/GameTable';
+import { WaitingRoom } from './src/components/WaitingRoom';
 import { palette } from './src/theme/tokens';
 
 function initialDark() {
@@ -31,6 +32,6 @@ export default function App() {
   const theme = dark ? palette.dark : palette.light;
   const props = { client, connection, theme, dark, onToggleTheme: () => setDark(value => !value) };
   return <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
-    {!connection.room ? <RoomEntry {...props}/> : connection.room.game ? <GameTable {...props} reducedMotion={reducedMotion} onToggleMotion={() => setReducedMotion(value => !value)}/> : <MatchLobby {...props}/>}
+    {!connection.room ? <RoomEntry {...props}/> : connection.room.queue?.some(p => p.id === connection.room!.youId) ? <WaitingRoom {...props}/> : connection.room.game ? <GameTable {...props} reducedMotion={reducedMotion} onToggleMotion={() => setReducedMotion(value => !value)}/> : <MatchLobby {...props}/>}
   </SafeAreaView>;
 }

@@ -41,7 +41,7 @@ test('players can unlock and change sides before the match; teams stay fixed aft
   assert.equal(teamsReady(next), false);
   const started = applyRoomCommand(room, 'host', { type: 'start-match' });
   for (const id of ['host', 'r2']) assert.throws(() => applyRoomCommand(started, id, { type: 'lock-team', locked: false }), /fixed/);
-  assert.throws(() => joinRoom(started, player('late')), /started/);
+  assert.equal(joinRoom(started, player('late')).queue[0].id, 'late');
 });
 test('a round needs one spymaster per team and all role locks', () => {
   const room = applyRoomCommand(lobby(), 'host', { type: 'start-match' });
@@ -115,4 +115,65 @@ test('teammates keep independent selections, shared only with their team, withou
   assert.ok(Object.values(room.selections).every(ids => !ids.includes('card-0') && ids.length <= 1));
   room = applyRoomCommand(room, 'r2', { type: 'game', action: { type: 'end-turn' } });
   assert.deepEqual(room.selections, {});
+});
+
+test('host restart deals a fresh round and clears guesses while preserving players, tally and queue', () => {
+  let room = playing();
+  room = joinRoom(room, player('waiting'));
+  room = applyRoomCommand(room, 'waiting', { type: 'set-team', team: 'blue' });
+  room = applyRoomCommand(room, 'waiting', { type: 'lock-team', locked: true });
+  room = applyRoomCommand(room, 'host', { type: 'approve-player', playerId: 'waiting' });
+  room.score.blue = 1; room.game!.guessBank = { red: 4, blue: 2 };
+  room.selections.r2 = ['card-0']; room.lastReveal = { id: 'previous', cardIds: ['card-3'], at: Date.now() };
+  const snapshot = structuredClone(room);
+  assert.throws(() => applyRoomCommand(room, 'r2', { type: 'restart-round' }), /host/);
+  const fresh = applyRoomCommand(room, 'host', { type: 'restart-round' });
+  assert.notEqual(fresh.game!.id, room.game!.id); assert.equal(fresh.game!.phase, 'clue');
+  assert.ok(fresh.game!.cards.every(c => !c.revealed));
+  assert.equal(fresh.game!.clue, null); assert.deepEqual(fresh.game!.guessBank, { red: 0, blue: 0 });
+  assert.deepEqual(fresh.players, room.players); assert.deepEqual(fresh.score, room.score);
+  assert.deepEqual(fresh.queue, room.queue); assert.deepEqual(fresh.results, room.results);
+  assert.deepEqual(fresh.selections, {}); assert.equal(fresh.lastReveal, null);
+  assert.deepEqual(room, snapshot);
+  assert.throws(() => applyRoomCommand(roles(), 'host', { type: 'restart-round' }), /stage/);
+});
+
+test('host-approved arrivals wait through turns and enter only when the round finishes', () => {
+  let room = joinRoom(playing(), player('late'));
+  assert.equal(room.players.length, 4); assert.equal(room.queue.length, 1);
+  assert.equal(projectRoom(room, 'late').game, null); assert.deepEqual(projectRoom(room, 'late').selections, {});
+  assert.ok(!JSON.stringify(projectRoom(room, 'host')).includes('secret-late'));
+  assert.throws(() => joinRoom(room, player('LATE')), /already/);
+  assert.throws(() => applyRoomCommand(room, 'late', { type: 'guess-selection', cardIds: ['card-0'] }), /Wait/);
+  assert.throws(() => applyRoomCommand(room, 'late', { type: 'set-role', role: 'spymaster' }), /Wait/);
+  assert.throws(() => applyRoomCommand(room, 'r2', { type: 'approve-player', playerId: 'late' }), /host/);
+  assert.throws(() => applyRoomCommand(room, 'host', { type: 'approve-player', playerId: 'late' }), /lock/);
+  room = applyRoomCommand(room, 'late', { type: 'set-team', team: 'red' });
+  room = applyRoomCommand(room, 'late', { type: 'lock-team', locked: true });
+  room = applyRoomCommand(room, 'host', { type: 'approve-player', playerId: 'late' });
+  assert.equal(room.queue[0].approved, true); assert.equal(room.players.length, 4);
+  const endedTurn = applyRoomCommand(room, 'r2', { type: 'game', action: { type: 'end-turn' } });
+  assert.equal(endedTurn.queue.length, 1); assert.equal(endedTurn.players.length, 4);
+  room = applyRoomCommand(room, 'r2', { type: 'guess-selection', cardIds: ['card-14'] });
+  assert.equal(room.phase, 'between-rounds'); assert.equal(room.queue.length, 0);
+  const admitted = room.players.find(p => p.id === 'late')!;
+  assert.equal(admitted.team, 'red'); assert.equal(admitted.role, 'operative'); assert.equal(admitted.roundReady, false);
+  room = applyRoomCommand(room, 'host', { type: 'next-round' });
+  assert.equal(room.phase, 'roles'); assert.equal(rolesReady(room), false);
+});
+
+test('queued team changes revoke approval, rejection removes access, and boundary approval admits immediately', () => {
+  let room = joinRoom(playing(), player('late'));
+  room = applyRoomCommand(room, 'late', { type: 'set-team', team: 'red' });
+  room = applyRoomCommand(room, 'late', { type: 'lock-team', locked: true });
+  room = applyRoomCommand(room, 'host', { type: 'approve-player', playerId: 'late' });
+  room = applyRoomCommand(room, 'late', { type: 'lock-team', locked: false });
+  assert.equal(room.queue[0].approved, false);
+  const rejected = applyRoomCommand(room, 'host', { type: 'reject-player', playerId: 'late' });
+  assert.throws(() => projectRoom(rejected, 'late'), /session/);
+  room = applyRoomCommand(room, 'r2', { type: 'guess-selection', cardIds: ['card-14'] });
+  assert.equal(room.queue.length, 1);
+  room = applyRoomCommand(room, 'late', { type: 'lock-team', locked: true });
+  room = applyRoomCommand(room, 'host', { type: 'approve-player', playerId: 'late' });
+  assert.equal(room.players.length, 5); assert.equal(room.queue.length, 0);
 });

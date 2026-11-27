@@ -14,9 +14,9 @@ The production Worker bundles the Vite client assets alongside the API. This avo
 
 The server generates six-character room codes using cryptographic randomness. Codes are scoped to a room service, not a global discovery network. A room expires 24 hours after creation; expiration denies subsequent access. Expired data is not automatically purged from the database.
 
-Joining is available only in the lobby. A player may edit only their own team and must unlock it before changing. The host chooses the odd best-of format and starts after all players lock in, with at least two on each team. Team membership remains fixed until the completed match is reset.
+Lobby arrivals join the active roster. After the match starts, arrivals receive an authenticated waiting session instead. The queue is separate from the active roster and cannot affect role readiness or the current round. Queued players choose and lock their own team request; only the host may approve or reject it. Approval during play waits until `recordResult` finishes the current round; approval between rounds admits immediately. Admission retains the chosen team and opens operative/round readiness for the next role-selection stage. Unlocking a queued team revokes approval. Queued projections contain no board or team selections, and queued commands cannot give clues, select cards, or use host controls. A player may edit only their own team and must unlock it before changing. The host chooses the odd best-of format and starts after all players lock in, with at least two on each team. Team membership remains fixed until the completed match is reset.
 
-Every round begins with role selection. Players choose their own role, or shuffle their own team’s roles, then confirm readiness. Exactly one spymaster per team and everyone’s readiness are required. The host alone starts the round. Fresh boards alternate the starting team and reset both guess banks. Round results are recorded once, update the shared tally, and end a match as soon as one side has a majority. The host alone advances rounds or resets a completed match.
+Every round begins with role selection. Players choose their own role, or shuffle their own team’s roles, then confirm readiness. Exactly one spymaster per team and everyone’s readiness are required. The host alone starts the round. Fresh boards alternate the starting team and reset both guess banks. Round results are recorded once, update the shared tally, and end a match as soon as one side has a majority. The host alone advances rounds or resets a completed match. A host-only `restart-round` command deals a fresh board for the same active round while preserving teams, roles, tally and queued players. It clears history, clues, nominations and both guess banks without recording a result or admitting the queue.
 
 ## Authorization and hidden information
 
@@ -26,7 +26,7 @@ Creating or joining a room issues a separate random 256-bit bearer token. Only i
 
 Only the active team’s spymaster may send clues and only its operatives may reveal or end a turn. Host-only and phase checks happen server-side. Do not replace these projections or permissions with hidden styles or client-provided roles.
 
-Browser credentials use per-tab session storage, allowing several independent players in separate tabs while a reload reconnects the same player. The native client currently retains credentials in memory. No accounts, identity recovery, host transfer, late join during play or true online-presence tracking are implemented.
+Browser credentials use per-tab session storage, allowing several independent players in separate tabs while a reload reconnects the same player. The native client currently retains credentials in memory. No accounts, identity recovery, host transfer or true online-presence tracking are implemented. Late arrivals wait for approval and a round boundary.
 
 ## Synchronization and concurrency
 

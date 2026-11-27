@@ -23,9 +23,11 @@ Spymasters send a one-word clue and a count. Operatives can select multiple tile
 
 **Cumulative guesses:** new clue count + that team’s unused guesses from earlier turns, with no extra +1. Every revealed contact spends one guess. Unused guesses are banked when the turn ends, including after a wrong contact. Both banks reset for each new round.
 
+The host can restart an active round from **Match details and rules → Restart round**. A restart deals a fresh board and clears that round’s clues, selections and guess banks, preserving teams, roles and the match tally. It does not admit queued players or count as a finished round.
+
 Each finished round adds one win to the match tally. The next round retains the teams and score, reopens role selection, deals fresh words and alternates the starting team. The first team to a majority wins the match. The host can then open a new match in the same room, clearing the tally and allowing teams to change again.
 
-The server persists rooms in `.data/rooms.sqlite`. Rooms expire 24 hours after creation. Browser refresh reconnects the same player using a per-tab session token; separate tabs/devices have separate players. Keep the player’s tab/session to reconnect after a match has started. New players join only while the room is in its pre-match lobby.
+The server persists rooms in `.data/rooms.sqlite`. Rooms expire 24 hours after creation. Browser refresh reconnects the same player using a per-tab session token; separate tabs/devices have separate players. Keep the player’s tab/session to reconnect after a match has started. New arrivals after the match starts enter a waiting queue. They choose and lock a team, and the host approves or declines their request. Approval during a round takes effect automatically when that round ends; waiting players cannot see the board or act in the game. Between rounds, approved arrivals can join immediately and choose their role before the host starts.
 
 ## Development
 

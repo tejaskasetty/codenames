@@ -5,6 +5,7 @@ import { rolesReady, teamsReady, type RoomCommand } from '../../../../packages/m
 import type { Role, Team } from '../../../../packages/games/codenames/engine/game';
 import { Icon } from './Marks';
 import { RoomInvitation } from './RoomInvitation';
+import { HostQueue } from './HostQueue';
 import { ActionButton, Label, RoomHeader, roomStyles as s } from './RoomUI';
 import { fonts, type Theme } from '../theme/tokens';
 
@@ -31,6 +32,7 @@ export function MatchLobby({ client, connection, theme: t, dark, onToggleTheme }
         <View style={[s.panel, { borderColor: t.line, backgroundColor: t.surface, flex: 1, gap: 10 }]}><Label color={t.secondary}>SHARE THIS ROOM CODE</Label><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><Text testID="hosted-room-code" selectable style={{ fontFamily: fonts.mono, color: t.ink, fontSize: 32, letterSpacing: 6 }}>{room.code}</Text><Pressable accessibilityRole="button" accessibilityLabel="Copy room code" onPress={() => { void copyCode(); }} style={{ padding: 8 }}><Icon name="layers" color={t.secondary}/></Pressable></View><Text style={{ color: t.faint, fontFamily: fonts.sans, fontSize: 12 }}>{copyMessage || 'Share an invitation, or send guests this room code.'}</Text><RoomInvitation code={room.code} serverUrl={connection.serverUrl} theme={t}/></View>
         <View style={[s.panel, { borderColor: t.line, backgroundColor: t.surface, flex: 1, gap: 8 }]}><Label color={t.secondary}>MATCH TALLY · BEST OF {room.bestOf}</Label><View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><Text style={{ color: t.red, fontFamily: fonts.serif, fontSize: 30 }}>Red {room.score.red}</Text><Text style={{ color: t.faint, fontFamily: fonts.mono, fontSize: 12 }}>FIRST TO {room.winsNeeded}</Text><Text style={{ color: t.blue, fontFamily: fonts.serif, fontSize: 30 }}>Blue {room.score.blue}</Text></View><Text style={{ color: t.secondary, fontFamily: fonts.sans, fontSize: 12 }}>{choosingRoles ? `Preparing round ${room.round}` : 'Every finished round adds one win.'}</Text></View>
       </View>
+      {isHost && !!room.queue?.length && <View style={[s.panel, { borderColor: t.line, backgroundColor: t.surface, marginBottom: 24 }]}><HostQueue client={client} connection={connection} theme={t}/></View>}
       {connection.error && <Text accessibilityRole="alert" style={[s.body, { color: t.red, marginBottom: 18 }]}>{connection.error}</Text>}
       <View style={{ flexDirection: compact ? 'column' : 'row', alignItems: 'flex-start', gap: 24 }}>
         <View style={{ flex: 1, width: compact ? '100%' : undefined, gap: 20 }}>
