@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { RoomState } from '../../packages/multiplayer/room';
+import { publicRoomSummary, type RoomState } from '../../packages/multiplayer/room';
 import type { RoomStore } from './store';
 
 export class SqliteRoomStore implements RoomStore {
@@ -19,6 +19,10 @@ export class SqliteRoomStore implements RoomStore {
         this.db.exec('COMMIT');
       } catch (error) { this.db.exec('ROLLBACK'); throw error; }
     }
+  }
+  async listPublic(now: number) {
+    const rows = this.db.prepare("SELECT state FROM rooms WHERE expires_at > ? AND json_extract(state, '$.visibility') = 'public' AND json_array_length(state, '$.players') + COALESCE(json_array_length(state, '$.queue'), 0) < 40 ORDER BY created_at DESC, code LIMIT 100").all(now) as { state: string }[];
+    return rows.flatMap(row => { const summary = publicRoomSummary(JSON.parse(row.state), now); return summary ? [summary] : []; });
   }
   async get(code: string) {
     const row = this.db.prepare('SELECT state FROM rooms WHERE code = ?').get(code) as { state: string } | undefined;

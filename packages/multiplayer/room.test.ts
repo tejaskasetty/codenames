@@ -337,3 +337,36 @@ test('team-area switches cannot change fixed teams or admit waiting players earl
   assert.throws(() => applyRoomCommand(active, 'late', { type: 'join-team', team: 'red' }), /Wait/);
   assert.equal(active.players.length, 4); assert.equal(active.queue.length, 1);
 });
+
+test('soft countdowns preserve turns and selections at zero while allowing late clues, guesses and passing', () => {
+  let room = applyRoomCommand(lobby(), 'host', { type: 'set-time-limits', clueSeconds: 5, guessSeconds: 5, timerMode: 'soft' }, 1000);
+  room = applyRoomCommand(roles(room), 'host', { type: 'start-round' }, 1000);
+  assert.equal(room.timerMode, 'soft'); assert.equal(room.stageDeadlineAt, 6000);
+  assert.equal(expireRoomStage(room, 100000), room);
+  room = applyRoomCommand(room, 'host', { type: 'game', action: { type: 'clue', word: 'TIMETEST', count: 2 } }, 100000);
+  assert.equal(room.stageDeadlineAt, 105000); assert.equal(room.game!.activeTeam, 'red');
+  const card = room.game!.cards.find(c => c.identity === 'red')!;
+  room = applyRoomCommand(room, 'r2', { type: 'set-selection', cardIds: [card.id] }, 104000);
+  assert.equal(expireRoomStage(room, 200000), room); assert.deepEqual(room.selections.r2, [card.id]);
+  room = applyRoomCommand(room, 'r2', { type: 'guess-selection', cardIds: [card.id] }, 200000);
+  assert.equal(room.stageDeadlineAt, 105000); assert.equal(room.game!.guessesRemaining, 1);
+  room = applyRoomCommand(room, 'r2', { type: 'game', action: { type: 'end-turn' } }, 201000);
+  assert.equal(room.game!.activeTeam, 'blue'); assert.equal(room.game!.guessBank.red, 1);
+  assert.equal(room.stageDeadlineAt, 206000); assert.ok(room.game!.history.every(h => h.kind !== 'timeout'));
+});
+
+test('countdown mode is host-only, fixed for the match and strict for legacy rooms', () => {
+  const room = lobby(); assert.equal(room.timerMode, 'strict');
+  assert.throws(() => applyRoomCommand(room, 'r2', { type: 'set-time-limits', clueSeconds: 5, guessSeconds: 5, timerMode: 'soft' }), /host/);
+  assert.throws(() => applyRoomCommand(room, 'host', { type: 'set-time-limits', clueSeconds: 5, guessSeconds: 5, timerMode: 'other' as 'soft' }), /soft or strict/);
+  const soft = applyRoomCommand(room, 'host', { type: 'set-time-limits', clueSeconds: 5, guessSeconds: 5, timerMode: 'soft' });
+  const changedLimits = applyRoomCommand(soft, 'host', { type: 'set-time-limits', clueSeconds: 10, guessSeconds: 10 });
+  assert.equal(changedLimits.timerMode, 'soft');
+  const playing = applyRoomCommand(roles(soft), 'host', { type: 'start-round' }, 1000);
+  assert.throws(() => applyRoomCommand(playing, 'host', { type: 'set-time-limits', clueSeconds: 5, guessSeconds: 5, timerMode: 'strict' }), /fixed/);
+  const restarted = applyRoomCommand(playing, 'host', { type: 'restart-round' }, 10000);
+  assert.equal(restarted.timerMode, 'soft'); assert.equal(restarted.stageDeadlineAt, 15000);
+  const { timerMode: _mode, ...legacy } = playing;
+  const old = projectRoom(legacy as RoomState, 'r2'); assert.equal(old.timerMode, 'strict');
+  assert.equal(expireRoomStage(legacy as RoomState, 6000).game!.activeTeam, 'blue');
+});

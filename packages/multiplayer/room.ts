@@ -1,5 +1,7 @@
 import { applyAction, createGame, expireStage, otherTeam, projectGame, validateSelection, type GameAction, type GameState, type GameView, type Role, type Team } from '../games/codenames/engine/game';
 
+export type TimerMode = 'soft' | 'strict';
+export const roomTimerMode = (room: { timerMode?: TimerMode }): TimerMode => room.timerMode === 'soft' ? 'soft' : 'strict';
 export interface TimeLimits { clueSeconds: number; guessSeconds: number }
 export const DEFAULT_TIME_LIMITS: Readonly<TimeLimits> = { clueSeconds: 90, guessSeconds: 120 };
 // Rooms persisted before timers were introduced retain their untimed rules.
@@ -7,6 +9,10 @@ export const roomTimeLimits = (room: { timeLimits?: TimeLimits }): TimeLimits =>
 export function validTimeLimit(seconds: number) {
   return Number.isInteger(seconds) && (seconds === 0 || seconds >= 5 && seconds <= 1800);
 }
+
+export type RoomVisibility = 'private' | 'public';
+export const roomVisibility = (room: { visibility?: RoomVisibility }): RoomVisibility => room.visibility === 'public' ? 'public' : 'private';
+export function validVisibility(value: unknown): value is RoomVisibility { return value === 'private' || value === 'public'; }
 
 export type RoomPhase = 'lobby' | 'roles' | 'playing' | 'between-rounds' | 'complete';
 export interface RoomPlayer {
@@ -21,13 +27,13 @@ export interface RoundResult {
   boardId: string; starter: Team; finishedAt: number;
 }
 export interface RoomState {
-  code: string; hostId: string; revision: number; phase: RoomPhase;
+  code: string; hostId: string; revision: number; phase: RoomPhase; visibility: RoomVisibility;
   players: RoomPlayer[]; bestOf: number; round: number; score: Record<Team, number>;
   results: RoundResult[]; matchWinner: Team | null; game: GameState | null;
   lastReveal: { id: string; cardIds: string[]; at: number } | null;
   selections: Record<string, string[]>;
   queue: QueuedPlayer[];
-  timeLimits: TimeLimits; stageDeadlineAt: number | null;
+  timeLimits: TimeLimits; timerMode: TimerMode; stageDeadlineAt: number | null;
   recentCommands: string[]; createdAt: number; expiresAt: number;
 }
 export interface RoomView extends Omit<RoomState, 'players' | 'game' | 'recentCommands' | 'queue'> {
@@ -35,12 +41,22 @@ export interface RoomView extends Omit<RoomState, 'players' | 'game' | 'recentCo
   queue: PublicQueuedPlayer[];
   serverNow: number;
 }
+/** The unauthenticated directory never projects a board, roster or player session. */
+export interface PublicRoomSummary {
+  code: string; hostName: string; playerCount: number; phase: RoomPhase; bestOf: number; round: number;
+}
+export function publicRoomSummary(room: RoomState, now: number): PublicRoomSummary | null {
+  if (roomVisibility(room) !== 'public' || room.expiresAt <= now || room.players.length + (room.queue?.length || 0) >= 40) return null;
+  return { code: room.code, hostName: room.players.find(p => p.id === room.hostId)?.name || 'Host',
+    playerCount: room.players.length, phase: room.phase, bestOf: room.bestOf, round: room.round };
+}
 export type RoomCommand =
   | { type: 'join-team'; team: Team }
   | { type: 'set-team'; team: Team }
   | { type: 'lock-team'; locked: boolean }
   | { type: 'set-format'; bestOf: number }
-  | { type: 'set-time-limits'; clueSeconds: number; guessSeconds: number }
+  | { type: 'set-visibility'; visibility: RoomVisibility }
+  | { type: 'set-time-limits'; clueSeconds: number; guessSeconds: number; timerMode?: TimerMode }
   | { type: 'start-match' }
   | { type: 'set-role'; role: Role }
   | { type: 'lock-role'; locked: boolean }
@@ -63,10 +79,10 @@ export const targetWins = (bestOf: number) => Math.floor(bestOf / 2) + 1;
 export function validFormat(bestOf: number) {
   return Number.isInteger(bestOf) && bestOf >= 1 && bestOf <= 99 && bestOf % 2 === 1;
 }
-export function newRoom(code: string, host: RoomPlayer, now = Date.now()): RoomState {
-  return { code, hostId: host.id, revision: 1, phase: 'lobby', players: [host], bestOf: 3,
+export function newRoom(code: string, host: RoomPlayer, now = Date.now(), visibility: RoomVisibility = 'private'): RoomState {
+  return { code, hostId: host.id, revision: 1, visibility, phase: 'lobby', players: [host], bestOf: 3,
     round: 1, score: { red: 0, blue: 0 }, results: [], matchWinner: null, game: null,
-    lastReveal: null, selections: {}, queue: [], timeLimits: { ...DEFAULT_TIME_LIMITS }, stageDeadlineAt: null,
+    lastReveal: null, selections: {}, queue: [], timeLimits: { ...DEFAULT_TIME_LIMITS }, timerMode: 'strict', stageDeadlineAt: null,
     recentCommands: [], createdAt: now, expiresAt: now + 24 * 60 * 60 * 1000 };
 }
 
@@ -79,7 +95,7 @@ function startStageClock(room: RoomState, now: number): void {
 
 /** One authoritative transition; normal polling persists it even if nobody acts. */
 export function expireRoomStage(room: RoomState, now = Date.now()): RoomState {
-  if (room.phase !== 'playing' || !room.game || room.game.phase === 'finished' ||
+  if (roomTimerMode(room) === 'soft' || room.phase !== 'playing' || !room.game || room.game.phase === 'finished' ||
       room.stageDeadlineAt == null || now < room.stageDeadlineAt) return room;
   const next = { ...room, game: expireStage(room.game), selections: {}, lastReveal: null };
   startStageClock(next, now);
@@ -130,9 +146,11 @@ export function applyRoomCommand(room: RoomState, actorId: string, command: Room
   if (['game', 'guess-selection', 'set-selection'].includes(command.type) && expireRoomStage(room, now) !== room)
     throw new RoomError('Time is up. Wait for the updated turn.', 409);
   const next = structuredClone(room);
+  next.visibility = roomVisibility(next);
   next.selections ||= {};
   next.queue ||= [];
   next.timeLimits = roomTimeLimits(next);
+  next.timerMode = roomTimerMode(next);
   next.stageDeadlineAt ??= null;
   const player = next.players.find(p => p.id === actorId);
   const queued = next.queue.find(p => p.id === actorId);
@@ -170,6 +188,9 @@ export function applyRoomCommand(room: RoomState, actorId: string, command: Room
       phase('lobby'); if (typeof command.locked !== 'boolean') throw new RoomError('Choose whether to lock your team.');
       if (!player.team) throw new RoomError('Choose a team before locking in.');
       player.teamLocked = command.locked; if (!command.locked) player.roundReady = false; break;
+    case 'set-visibility':
+      host(); if (!validVisibility(command.visibility)) throw new RoomError('Choose a public or private room.');
+      next.visibility = command.visibility; break;
     case 'set-format':
       host(); phase('lobby'); if (!validFormat(command.bestOf)) throw new RoomError('Best-of must be an odd number from 1 to 99.');
       next.bestOf = command.bestOf; break;
@@ -177,7 +198,9 @@ export function applyRoomCommand(room: RoomState, actorId: string, command: Room
       host(); phase('lobby');
       if (!validTimeLimit(command.clueSeconds) || !validTimeLimit(command.guessSeconds))
         throw new RoomError('Each timer must be 0 (off), or a whole number of seconds from 5 to 1800.');
-      next.timeLimits = { clueSeconds: command.clueSeconds, guessSeconds: command.guessSeconds }; break;
+      if (command.timerMode !== undefined && !['soft', 'strict'].includes(command.timerMode)) throw new RoomError('Choose a soft or strict countdown.');
+      next.timeLimits = { clueSeconds: command.clueSeconds, guessSeconds: command.guessSeconds };
+      next.timerMode = command.timerMode ?? roomTimerMode(next); break;
     case 'remove-player':
       host(); phase('lobby');
       if (command.playerId === next.hostId) throw new RoomError('The host must remain in the room.');
@@ -265,9 +288,9 @@ export function projectRoom(room: RoomState, playerId: string, now = Date.now())
   const player = room.players.find(p => p.id === playerId) || waiting;
   if (!player) throw new RoomError('Your player session is no longer in this room.', 401);
   const { recentCommands: _commands, players, game, queue, ...rest } = room;
-  return { ...rest, players: players.map(({ tokenHash: _secret, ...p }) => p), youId: playerId,
+  return { ...rest, visibility: roomVisibility(room), players: players.map(({ tokenHash: _secret, ...p }) => p), youId: playerId,
     queue: (queue || []).map(({ tokenHash: _secret, ...p }) => p),
     selections: waiting ? {} : Object.fromEntries(Object.entries(room.selections || {}).filter(([id]) => players.some(p => p.id === id && p.team === player.team))),
-    timeLimits: roomTimeLimits(room), stageDeadlineAt: room.stageDeadlineAt ?? null, serverNow: now,
+    timeLimits: roomTimeLimits(room), timerMode: roomTimerMode(room), stageDeadlineAt: room.stageDeadlineAt ?? null, serverNow: now,
     winsNeeded: targetWins(room.bestOf), game: game && !waiting ? projectGame(game, player.role) : null };
 }

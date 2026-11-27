@@ -15,7 +15,7 @@ const request = (path: string, method = 'GET', payload?: unknown, token?: string
   ...(payload ? { body: JSON.stringify(payload) } : {}),
 });
 
-async function timedFixture(store: RoomStore = new MemoryRoomStore()) {
+async function timedFixture(store: RoomStore = new MemoryRoomStore(), timerMode: 'soft' | 'strict' = 'strict') {
   let now = 1000000;
   const tokens = ['1', '2', '3', '4'].map(n => n.repeat(64));
   const players: RoomPlayer[] = await Promise.all(tokens.map(async (token, i) => ({
@@ -24,6 +24,7 @@ async function timedFixture(store: RoomStore = new MemoryRoomStore()) {
     tokenHash: Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))).toString('hex'),
   })));
   let room = newRoom('TMR234', players[0], now);
+  room = applyRoomCommand(room, players[0].id, { type: 'set-time-limits', clueSeconds: 90, guessSeconds: 120, timerMode }, now);
   for (const player of players.slice(1)) room = joinRoom(room, player);
   for (let i = 0; i < players.length; i++) {
     room = applyRoomCommand(room, players[i].id, { type: 'set-team', team: i < 2 ? 'red' : 'blue' }, now);
@@ -272,4 +273,103 @@ test('team-area joins rebase atomically and affect only the authenticated player
   assert.equal((await join(guest, 'red', 'area-switch-team')).status, 200);
   const final = (await (await api(request(`/api/rooms/${host.code}`, 'GET', undefined, host.token))).json()).room as RoomView;
   assert.equal(final.players.length, 2); assert.ok(final.players.every(p => p.team === 'red' && p.teamLocked));
+});
+
+test('public discovery omits private, legacy, expired and full rooms and exposes only summaries', async () => {
+  const store = new MemoryRoomStore(); const now = 1000000;
+  const api = createApi(store, { now: () => now });
+  const privateRoom = await (await api(request('/api/rooms', 'POST', { name: 'Private host' }))).json();
+  const publicRoom = await (await api(request('/api/rooms', 'POST', { name: 'Public host', visibility: 'public' }))).json();
+  assert.equal(privateRoom.room.visibility, 'private'); assert.equal(publicRoom.room.visibility, 'public');
+  const host: RoomPlayer = { id: 'legacy-host', name: 'Legacy', team: null, role: 'operative', teamLocked: false, roundReady: false, tokenHash: 'secret-hash' };
+  const legacy = newRoom('LEG234', host, now); delete (legacy as Partial<typeof legacy>).visibility;
+  const expired = newRoom('EXP234', host, now - 86400001, 'public');
+  const full = newRoom('FUL234', host, now, 'public'); full.players = Array.from({ length: 40 }, (_, i) => ({ ...host, id: `full-${i}` }));
+  for (const room of [legacy, expired, full]) await store.insert(room);
+  const response = await api(request('/api/rooms'));
+  assert.equal(response.status, 200); assert.equal(response.headers.get('cache-control'), 'no-store');
+  const listed = (await response.json()).rooms;
+  assert.deepEqual(listed, [{ code: publicRoom.room.code, hostName: 'Public host', playerCount: 1, phase: 'lobby', bestOf: 3, round: 1 }]);
+  assert.equal((await api(request(`/api/rooms/${publicRoom.room.code}`))).status, 401);
+  assert.ok(!JSON.stringify(listed).includes(publicRoom.credentials.token));
+  const joined = await api(request(`/api/rooms/${privateRoom.room.code}/join`, 'POST', { name: 'Invited guest' }));
+  assert.equal(joined.status, 201); assert.equal((await joined.json()).room.visibility, 'private');
+  assert.equal((await api(request('/api/rooms', 'POST', { name: 'Invalid', visibility: 'friends' }))).status, 400);
+});
+
+test('only the host changes visibility, including during play, and discovered arrivals still wait', async () => {
+  const f = await timedFixture();
+  let serial = 0;
+  const send = async (token: string, visibility: unknown) => {
+    const current = (await (await f.api(request('/api/rooms/TMR234', 'GET', undefined, token))).json()).room;
+    return f.api(request('/api/rooms/TMR234/commands', 'POST', {
+      commandId: `visibility-command-${++serial}`, expectedRevision: current.revision, command: { type: 'set-visibility', visibility },
+    }, token));
+  };
+  assert.equal((await send(f.tokens[1], 'public')).status, 403);
+  assert.equal((await send(f.tokens[0], 'invalid')).status, 400);
+  assert.equal((await send(f.tokens[0], 'public')).status, 200);
+  const listed = (await (await f.api(request('/api/rooms'))).json()).rooms;
+  assert.deepEqual(listed, [{ code: 'TMR234', hostName: 'Timer 0', playerCount: 4, phase: 'playing', bestOf: 3, round: 1 }]);
+  const joined = await (await f.api(request('/api/rooms/TMR234/join', 'POST', { name: 'Discovered guest' }))).json();
+  assert.equal(joined.room.game, null); assert.equal(joined.room.queue.length, 1); assert.equal(joined.room.players.length, 4);
+  assert.equal((await send(joined.credentials.token, 'private')).status, 403);
+  assert.equal((await send(f.tokens[0], 'private')).status, 200);
+  assert.deepEqual((await (await f.api(request('/api/rooms'))).json()).rooms, []);
+  assert.equal((await f.api(request('/api/rooms/TMR234', 'GET', undefined, joined.credentials.token))).status, 200);
+});
+
+test('SQLite discovery and visibility survive restart while legacy rooms remain unlisted', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'field-office-discovery-')); const filename = join(directory, 'rooms.sqlite');
+  let store = new SqliteRoomStore(filename, resolve('drizzle')); let now = 1000000;
+  try {
+    const api = createApi(store, { now: () => now });
+    const hosted = await (await api(request('/api/rooms', 'POST', { name: 'Persistent public', visibility: 'public' }))).json();
+    const legacy = await store.get(hosted.room.code); assert.ok(legacy);
+    legacy.code = 'OLD234'; delete (legacy as Partial<typeof legacy>).visibility; await store.insert(legacy);
+    store.close(); store = new SqliteRoomStore(filename, resolve('drizzle'));
+    const restarted = createApi(store, { now: () => now });
+    assert.deepEqual((await (await restarted(request('/api/rooms'))).json()).rooms.map((r: { code: string }) => r.code), [hosted.room.code]);
+    const restored = await restarted(request(`/api/rooms/${hosted.room.code}`, 'GET', undefined, hosted.credentials.token));
+    assert.equal((await restored.json()).room.visibility, 'public');
+    const old = await restarted(request('/api/rooms/OLD234', 'GET', undefined, hosted.credentials.token));
+    assert.equal((await old.json()).room.visibility, 'private');
+    now += 86400000;
+    assert.deepEqual((await (await restarted(request('/api/rooms'))).json()).rooms, []);
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('public directories are isolated to a room server', async () => {
+  const first = createApi(new MemoryRoomStore()); const second = createApi(new MemoryRoomStore());
+  await first(request('/api/rooms', 'POST', { name: 'LAN host', visibility: 'public' }));
+  assert.equal((await (await first(request('/api/rooms'))).json()).rooms.length, 1);
+  assert.deepEqual((await (await second(request('/api/rooms'))).json()).rooms, []);
+});
+
+test('soft timer polls and server restart preserve overdue stages and accept late actions', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'field-office-soft-')); const filename = join(directory, 'rooms.sqlite');
+  let store = new SqliteRoomStore(filename, resolve('drizzle'));
+  try {
+    const f = await timedFixture(store, 'soft');
+    store.close(); store = new SqliteRoomStore(filename, resolve('drizzle'));
+    let now = 1090001; const api = createApi(store, { now: () => now }); let serial = 0;
+    const view = async (token = f.tokens[0]) => (await (await api(request('/api/rooms/TMR234', 'GET', undefined, token))).json()).room as RoomView;
+    const send = async (token: string, command: RoomCommand) => api(request('/api/rooms/TMR234/commands', 'POST', {
+      command, expectedRevision: (await view(token)).revision, commandId: `soft-api-command-${++serial}`,
+    }, token));
+    const overdue = await view();
+    assert.equal(overdue.timerMode, 'soft'); assert.equal(overdue.game!.activeTeam, 'red'); assert.equal(overdue.game!.phase, 'clue');
+    assert.equal(overdue.stageDeadlineAt, 1090000); assert.equal(overdue.revision, f.room.revision);
+    assert.equal((await send(f.tokens[0], { type: 'game', action: { type: 'clue', word: 'TIMETEST', count: 2 } })).status, 200);
+    const clue = await view(); assert.equal(clue.stageDeadlineAt, now + 120000);
+    now += 120001;
+    const card = clue.game!.cards.find(c => c.identity === 'red')!;
+    assert.equal((await send(f.tokens[1], { type: 'set-selection', cardIds: [card.id] })).status, 200);
+    assert.deepEqual((await view(f.tokens[1])).selections[f.room.players[1].id], [card.id]);
+    assert.equal((await send(f.tokens[1], { type: 'guess-selection', cardIds: [card.id] })).status, 200);
+    assert.equal((await view()).stageDeadlineAt, clue.stageDeadlineAt);
+    assert.equal((await send(f.tokens[1], { type: 'game', action: { type: 'end-turn' } })).status, 200);
+    const passed = await view(); assert.equal(passed.game!.activeTeam, 'blue'); assert.equal(passed.game!.guessBank.red, 1);
+    assert.equal(passed.stageDeadlineAt, now + 90000); assert.ok(passed.game!.history.every(h => h.kind !== 'timeout'));
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
 });

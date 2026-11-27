@@ -1,4 +1,4 @@
-import { applyRoomCommand, cleanName, expireRoomStage, joinRoom, newRoom, projectRoom, RoomError, type RoomCommand, type RoomPlayer, type RoomState } from '../../packages/multiplayer/room';
+import { applyRoomCommand, cleanName, expireRoomStage, joinRoom, newRoom, projectRoom, validVisibility, RoomError, type RoomCommand, type RoomPlayer, type RoomState } from '../../packages/multiplayer/room';
 import type { RoomStore } from './store';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -49,10 +49,14 @@ export function createApi(store: RoomStore, options: { now?: () => number } = {}
     try {
       const url = new URL(request.url);
       if (url.pathname === '/api/health' && request.method === 'GET') return json({ status: 'ok', protocol: 1 });
+      if (url.pathname === '/api/rooms' && request.method === 'GET') return json({ rooms: await store.listPublic(now()) });
       if (url.pathname === '/api/rooms' && request.method === 'POST') {
-        const input = await body(request); const joined = await makePlayer(input.name);
+        const input = await body(request);
+        if (input.visibility !== undefined && !validVisibility(input.visibility)) throw new RoomError('Choose a public or private room.');
+        const visibility = input.visibility === 'public' ? 'public' : 'private';
+        const joined = await makePlayer(input.name);
         for (let attempt = 0; attempt < 8; attempt++) {
-          const room = newRoom(code(), joined.player, now());
+          const room = newRoom(code(), joined.player, now(), visibility);
           if (await store.insert(room)) return json({ credentials: { code: room.code, token: joined.token, playerId: joined.player.id }, room: project(room, joined.player.id) }, 201);
         }
         throw new RoomError('Please try hosting again.', 503);

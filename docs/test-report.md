@@ -38,3 +38,42 @@ Additional timer and role work arrived in the shared workspace during these chec
 To finish the requested standalone iPhone app, install full Xcode, complete its first launch, connect an iPhone and configure an Apple signing team, then run `npm run build:ios:device`. This builds and installs a Release app with embedded JavaScript. Confirm native room creation/join, LAN access, safe areas, keyboard handling, secure session restoration, invitations, touch selections and a complete match on both physical platforms. The earlier Android Chrome LAN issue is not confirmed resolved by these emulator checks.
 
 All builds and tests in this update were local. No hosted site, cloud build or app-store submission was started.
+
+
+## Latest local regression: rooms and countdown modes
+
+November 27, 2026. Source: `70ac7f0` plus the current local changes. These results cover the current web/server source and shared Android/iOS JavaScript, rather than the older installable APK described above.
+
+### Whole-game multiplayer checks
+
+- All 61 automated game, room, API, SQLite, invitation and client tests passed.
+- All 25 live HTTP scenarios passed on an isolated LAN server. Coverage includes five independent identities, role/key permissions, invalid actions, concurrent nominations and reveals, idempotent retries, host restart, approved/declined late joins, admission at a round boundary, natural agent victory, match majority/reset, and real strict clue/guess expiry.
+- Three real outage/recovery checks passed: four clients entered reconnecting and rejected actions while the server was stopped; a server restart preserved their identities, board, scores, selections and deadline; a fresh client resumed the saved identity without duplicating its seat.
+- Independent browser sessions in rooms `TSUGWT`, `7XTSGN` and `LWYGVW` verified invitations, clickable team areas, role locks, duplicate-spymaster prevention, a role swap before round two, private key access, teammate-only nominations, confirmation of only the actor's selection, refresh restore, host restart, queue approval/reapproval/decline, deferred admission, subsequent play, a full match, majority result and reset. Concurrent state changes produced the intended review-and-retry conflict instead of overwriting newer state.
+- Light/dark theme switching passed. The 390 × 844 lobby, public directory and operative game had a 390-pixel document width, with no horizontal overflow. Mobile sticky confirmation revealed a selected contact after a soft timer reached zero, and manual passing banked the remaining guess. Browser console error logs were empty in the checked sessions. Reduced-motion checkbox state is now exposed correctly to accessibility tools.
+
+### Guest Best-of-N summary
+
+Guests see the host's selected Best of N directly before Time for each turn. Browser checks confirmed the two sections are adjacent, updates from Best of 3 to 5 and custom 9 synchronize, and guests have no format controls. The summary remains visible before later rounds and at the phone breakpoint.
+
+### Public and private LAN rooms
+
+New rooms default to Private; existing stored rooms without visibility remain private. Public rooms appear on the same server's join screen, and guests join by entering a name and choosing the room without typing a code. The directory updates automatically and on refresh. Making a public room private removes it from discovery, while code/invite joins remain available. The host can change visibility in the lobby or during play; guests cannot. An active public room still sends new arrivals to the same host-approved queue and admits them at the round boundary.
+
+Automated tests verified private/legacy/expired/full rooms are omitted, directory responses contain only the exact summary fields, board access still requires a player session, visibility persists in SQLite after restart, and different servers have separate directories. Browser checks verified public hosting, discovery, direct joining, visibility switching during play, and late admission.
+
+Discovery uses the LAN room server address; it does not scan for other servers. Phones must open the printed LAN URL, or configure that address in the native app.
+
+### Soft and strict countdowns
+
+The host saves the mode with the clue/guess limits before starting a match. Strict remains the default, with 90-second clues and 120-second guessing stages. Guests see a read-only summary, and mode/limits stay fixed during the match.
+
+Soft mode reaches zero with a reminder and keeps the turn active. Live browser checks accepted an overdue clue, started a fresh guessing timer, preserved the guessing turn at zero, accepted a contact selection/reveal, and allowed manual passing with the remaining balance banked. These checks also passed through the phone-size confirmation control. Automated checks verified overdue soft state survives SQLite/server restart, retains pending selections and accepts late actions.
+
+Strict mode automatically passed a zero-time clue stage and a zero-time guessing stage in the browser; the latter banked two unused guesses. Existing strict deadline/concurrency tests and live timeout scenarios still passed. Legacy rooms without a timer-mode field retain strict behavior.
+
+### Build validation and limits
+
+TypeScript, the production web/server build and `git diff --check` passed. Final Android and iOS Metro/Hermes JavaScript exports passed. These exports are not installable APK/IPA builds; the existing APK has not been rebuilt with these changes, and current physical-phone/native OS interactions remain unverified.
+
+The isolated QA server and test tabs were closed. The main local server was restarted on port 8787 with persisted rooms intact. Its public-directory endpoint returned HTTP 200. No hosted site or cloud/mobile build service was changed.

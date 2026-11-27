@@ -58,3 +58,20 @@ test('disconnect during a secure-store write cannot resurrect a player session',
     assert.equal(saved, null); assert.equal(client.getSnapshot().room, null); assert.equal(client.getSnapshot().resumable, false);
   } finally { client.dispose(); }
 });
+
+test('discovery does not replace a saved player session and public hosting is explicit', async context => {
+  const api = createApi(new MemoryRoomStore());
+  context.mock.method(globalThis, 'fetch', (input: string, init?: RequestInit) => api(new Request(input, init)));
+  const client = new RoomClient({ serverUrl: 'http://lan.local' });
+  try {
+    await client.connect('Discoverable host', undefined, 'public');
+    const room = client.getSnapshot().room!;
+    assert.equal(room.visibility, 'public');
+    assert.deepEqual((await client.listPublicRooms()).map(r => r.code), [room.code]);
+    assert.equal(client.getSnapshot().room!.youId, room.youId);
+    await client.command({ type: 'set-visibility', visibility: 'private' });
+    assert.deepEqual(await client.listPublicRooms(), []);
+    assert.equal(client.getSnapshot().room!.code, room.code);
+    await client.refresh(); assert.equal(client.getSnapshot().status, 'connected');
+  } finally { client.dispose(); }
+});

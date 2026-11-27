@@ -1,4 +1,4 @@
-import type { RoomCommand, RoomView } from './room';
+import type { PublicRoomSummary, RoomCommand, RoomView, RoomVisibility } from './room';
 
 export interface Credentials { code: string; playerId: string; token: string }
 export interface StorageLike {
@@ -112,7 +112,8 @@ export class RoomClient {
     } finally { if (generation === this.generation) this.schedule(); }
   };
   resume = async (inviteCode?: string) => { await this.restoring; if (!this.credentials || (inviteCode && this.credentials.code !== inviteCode)) return; this.update({ status: 'connecting', error: '' }); await this.refresh(); };
-  connect = async (name: string, code?: string) => {
+  listPublicRooms = async (): Promise<PublicRoomSummary[]> => (await this.request('/api/rooms')).rooms;
+  connect = async (name: string, code?: string, visibility: RoomVisibility = 'private') => {
     await this.restoring;
     if (this.state.busy) return;
     this.credentialsVersion++;
@@ -121,7 +122,7 @@ export class RoomClient {
     try {
       const normalized = code?.trim().toUpperCase();
       if (code !== undefined && !/^[A-Z2-9]{6}$/.test(normalized || '')) throw new Error('Enter the six-character room code.');
-      const data = await this.request(code === undefined ? '/api/rooms' : `/api/rooms/${normalized}/join`, { method: 'POST', body: JSON.stringify({ name }) });
+      const data = await this.request(code === undefined ? '/api/rooms' : `/api/rooms/${normalized}/join`, { method: 'POST', body: JSON.stringify(code === undefined ? { name, visibility } : { name }) });
       if (generation !== this.generation) return;
       this.credentials = data.credentials; await this.remember();
       if (generation !== this.generation) return;
