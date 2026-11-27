@@ -1,0 +1,23 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap');
+
+:root { color-scheme: light; background: #eeebe3; font-family: 'DM Sans', sans-serif; }
+:root[data-theme='dark'] { color-scheme: dark; background: #1c2422; }
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; height: 100%; width: 100%; }
+body { -webkit-font-smoothing: antialiased; }
+#root { display: flex; height: 100dvh; }
+button, input { font: inherit; }
+[role='button'], [role='tab'] { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+[role='button']:focus-visible, [role='tab']:focus-visible, input:focus-visible {
+  outline: 3px solid #b88442; outline-offset: 4px;
+}
+[data-testid='game-screen']::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 0; opacity: .13;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.76' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' opacity='.3' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+[data-testid^='card-'] { transition: transform 160ms ease, filter 160ms ease; }
+[data-testid^='card-']:hover { filter: brightness(1.015); }
+::selection { background: #a33d3230; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0ms !important; }
+}

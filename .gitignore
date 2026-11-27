@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.expo/
+.sites-runtime/
+*.log
+.DS_Store
+.env*
+!.env.example

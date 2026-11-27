@@ -1,0 +1,38 @@
+/* Exported from shared theme tokens. */
+:root, [data-theme="light"] {
+  --field-background: #eeebe3;
+  --field-surface: #f8f6f0;
+  --field-card: #faf7ef;
+  --field-ink: #2b302c;
+  --field-secondary: #666a60;
+  --field-faint: #8c8d80;
+  --field-line: #d6d3c7;
+  --field-subtle: #e5e1d5;
+  --field-red: #a33d32;
+  --field-red-wash: #f1e2d9;
+  --field-blue: #365c70;
+  --field-blue-wash: #dde6e7;
+  --field-neutral: #a38e65;
+  --field-neutral-wash: #e8e1cf;
+  --field-assassin: #30332e;
+  --field-shadow: #423927;
+}
+
+[data-theme="dark"] {
+  --field-background: #1c2422;
+  --field-surface: #26302b;
+  --field-card: #eee8d9;
+  --field-ink: #eee9dc;
+  --field-secondary: #b3b9ab;
+  --field-faint: #8e9a8d;
+  --field-line: #414c42;
+  --field-subtle: #303b32;
+  --field-red: #e38d7a;
+  --field-red-wash: #4d3430;
+  --field-blue: #89b2c2;
+  --field-blue-wash: #2c444c;
+  --field-neutral: #c5b589;
+  --field-neutral-wash: #494738;
+  --field-assassin: #111a17;
+  --field-shadow: #000000;
+}

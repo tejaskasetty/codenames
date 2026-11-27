@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "The Field Office",
+    "slug": "field-office",
+    "version": "0.1.0",
+    "orientation": "default",
+    "userInterfaceStyle": "automatic",
+    "ios": { "supportsTablet": true, "bundleIdentifier": "com.fieldoffice.prototype" },
+    "android": { "package": "com.fieldoffice.prototype" },
+    "web": { "name": "Codenames — The Field Office" }
+  }
+}
