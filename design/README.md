@@ -17,6 +17,8 @@ Revealed cards use consistent red `#A5483A`, blue `#3A6175`, bystander `#B3A382`
 
 ## Saved mockups
 
+`mockups/revision-7/` adds actual Android emulator captures (1080 × 2400): the shared entry, corrected on-screen keyboard layout, public-room cards and a joined guest lobby.
+
 `mockups/revision-5/` adds host approval and the mobile waiting room. `mockups/revision-4/` adds the room invitation and copy/share controls. `mockups/revision-3/` contains the connected host/join, room code, locked teams, round roles, ordered contact selections and shared match tally. `mockups/revision-2/` preserves the earlier local lobby and multi-selection flow, including aligned clue tickets and cumulative guess counts. The original six captures at `mockups/` are preserved as the first design study (the seeded ORBIT · 2 table). Names identify viewport/theme/role or interaction. The final shared-selection desktop captures use 1440 × 1050; phone captures use 390 × 844. Some lobby and round-flow references use the available browser window or a full scrolling capture. Captures reflect those viewports; the live screen can scroll.
 
 These are visual references. The interactive source remains authoritative for game rules, animation and responsive behavior. Refresh captures when the design changes.

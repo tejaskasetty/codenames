@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import { networkInterfaces } from 'node:os';
+import { announceLanHost } from './lan-announcement';
 import { createApi } from './api';
 import { SqliteRoomStore } from './sqlite-store';
 
@@ -36,7 +37,10 @@ const server = createServer(async (req, res) => {
     res.end(readFileSync(filename));
   } catch { res.writeHead(500); res.end('The local room service could not complete the request.'); }
 });
+let announcement: ReturnType<typeof announceLanHost> | undefined;
 server.listen(port, '0.0.0.0', () => {
+  try { if (process.env.FIELD_OFFICE_DISCOVERY !== '0') announcement = announceLanHost(port); }
+  catch (error) { console.warn('LAN discovery could not start:', (error as Error).message); }
   console.log(`Room service and built game: http://localhost:${port}`);
   for (const addresses of Object.values(networkInterfaces())) for (const address of addresses || [])
     if (address.family === 'IPv4' && !address.internal) console.log(`LAN: http://${address.address}:${port}`);
@@ -52,4 +56,4 @@ const sweepRooms = async () => {
 void sweepRooms();
 const activityTimer = setInterval(() => { void sweepRooms(); }, 5000);
 activityTimer.unref();
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => { clearInterval(activityTimer); server.close(() => { store.close(); process.exit(0); }); });
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, async () => { clearInterval(activityTimer); await announcement?.stop(); server.close(() => { store.close(); process.exit(0); }); });

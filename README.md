@@ -61,7 +61,7 @@ npm run ios
 npm run android
 ```
 
-Set `EXPO_PUBLIC_ROOM_SERVER` to the shared room server’s full HTTP/HTTPS address, or enter it on the native host/join screen. On a physical phone, localhost points to that phone: use the computer’s LAN address or the hosted site instead. The app shares the rules, connected client, UI, themes and vector artwork with web. Native sessions use encrypted storage and reconnect after app relaunch. Android test APK generation and the generated iPhone project are documented in [docs/mobile-builds.md](docs/mobile-builds.md). Physical-phone testing and Apple signing remain separate from JavaScript export checks.
+Native Codenames apps discover running game services on the same Wi-Fi and show public rooms from those hosts automatically. A computer must currently be running `npm run start:lan`; hosting the server inside the phone is not implemented yet. `EXPO_PUBLIC_ROOM_SERVER` can provide an optional default, and collapsed Connection settings provides a manual fallback. The app shares the rules, connected client, UI, themes and vector artwork with web. Native sessions use encrypted storage and reconnect after app relaunch. Android test APK generation and the generated iPhone project are documented in [docs/mobile-builds.md](docs/mobile-builds.md). Physical-phone testing and Apple signing remain separate from JavaScript export checks.
 
 Build an installable Android test client with `npm run build:android`. Generate both native projects with `npm run native:generate`. Full Xcode is required to compile the generated iPhone project.
 

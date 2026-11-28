@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 
 const root = process.cwd();
-if (!existsSync(join(root, 'ios/TheFieldOffice.xcodeproj'))) throw new Error('Generate the native project with npm run native:generate first.');
+if (!existsSync(join(root, 'ios')) || !readdirSync(join(root, 'ios')).some(name => name.endsWith('.xcodeproj'))) throw new Error('Generate the native project with npm run native:generate first.');
 const run = (file, args, options = {}) => {
   const result = spawnSync(file, args, { cwd: root, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024, ...options });
   if (result.error) throw result.error;

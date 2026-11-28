@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, cpSync } from 'node:fs';
+import { existsSync, mkdirSync, cpSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const root = process.cwd();
@@ -21,10 +21,13 @@ if (process.argv.includes('--device')) {
   run(process.execPath, ['node_modules/expo/bin/cli', 'run:ios', '--device', '--configuration', 'Release', '--no-bundler', '--output', resolve(root, 'builds/ios/device')]);
   process.exit(0);
 }
+const projects = readdirSync(resolve(root, 'ios')).filter(name => name.endsWith('.xcodeproj'));
+if (projects.length !== 1) throw new Error('Expected one generated iOS project. Regenerate the native project first.');
+const projectName = projects[0].slice(0, -'.xcodeproj'.length);
 run('pod', ['install'], resolve(root, 'ios'));
 const derived = resolve(root, 'builds/ios/DerivedData');
-run('xcodebuild', ['-workspace', 'ios/TheFieldOffice.xcworkspace', '-scheme', 'TheFieldOffice', '-configuration', 'Release', '-sdk', 'iphonesimulator', '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', derived, 'CODE_SIGNING_ALLOWED=NO', 'build']);
-const app = resolve(derived, 'Build/Products/Release-iphonesimulator/TheFieldOffice.app');
+run('xcodebuild', ['-workspace', `ios/${projectName}.xcworkspace`, '-scheme', projectName, '-configuration', 'Release', '-sdk', 'iphonesimulator', '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', derived, 'CODE_SIGNING_ALLOWED=NO', 'build']);
+const app = resolve(derived, `Build/Products/Release-iphonesimulator/${projectName}.app`);
 if (!existsSync(app)) throw new Error('The iOS build finished without the expected app bundle.');
 const output = resolve(root, 'builds/ios/field-office-simulator.app'); mkdirSync(resolve(root, 'builds/ios'), { recursive: true }); cpSync(app, output, { recursive: true });
 console.log(`iOS Simulator app: ${output}`);

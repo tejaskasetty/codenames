@@ -15,13 +15,13 @@ The builder uses JDK 21 and an Android SDK. On this Mac those are `/opt/homebrew
 
 `FIELD_OFFICE_ANDROID_ABIS` defaults to `arm64-v8a`. Set it to a comma-separated list such as `arm64-v8a,x86_64` to include another supported architecture. The resulting filename includes the architecture list. Build scripts reuse generated projects and Gradle caches; `npm run native:generate` regenerates both platforms.
 
-Transfer the APK to your Android phone and install it through the phone’s normal package installer. Open The Field Office, enter the room server address, and host or join a room. On Android 17+, a local server triggers the Nearby devices/Local network permission request before connecting. Denying it produces an actionable message.
+Transfer the APK to your Android phone and install it through the phone’s normal package installer. Open Codenames on the same Wi-Fi as a running game service, then host or join a room. The service address is found through Bonjour/mDNS; Connection settings is a collapsed troubleshooting fallback. On Android 17+, a local server triggers the Nearby devices/Local network permission request before connecting. Denying it produces an actionable message.
 
 The local `FieldOffice_API37` Pixel 7 emulator has the test APK installed. Start it with `npm run android:emulator`. This uses software graphics because the default host graphics renderer caused whole-display blinking on this Mac. It does not change the game’s polling or card animations. `FIELD_OFFICE_ANDROID_AVD` can select another existing AVD. Emulator startup success does not replace hands-on device testing.
 
 ## iPhone project
 
-The generated project is `ios/TheFieldOffice.xcodeproj`. The source archive in `builds/ios/field-office-ios-source.zip` includes this project and the shared source/dependency lockfile, excluding credentials, room data and dependencies. It is source code, not an installable IPA.
+Fresh native generation uses `ios/Codenames.xcodeproj`; an existing generated project can retain its earlier name. The build scripts detect the generated project. The source archive in `builds/ios/field-office-ios-source.zip` includes this project and the shared source/dependency lockfile, excluding credentials, room data and dependencies. It is source code, not an installable IPA.
 
 This Mac currently has Command Line Tools but no full Xcode installation. It cannot compile or sign an iPhone application until Xcode is installed and an Apple signing team is selected. Local device testing can use Xcode’s Personal Team where Apple permits; distribution through TestFlight or to other devices needs the corresponding Apple Developer credentials.
 
@@ -41,7 +41,7 @@ npm ci
 npm run build:ios
 ```
 
-This builds an unsigned **iOS Simulator** `.app` at `builds/ios/field-office-simulator.app`. It does not install on a physical iPhone. For a real iPhone, open `ios/TheFieldOffice.xcworkspace` after `pod install`, select your Apple team under Signing & Capabilities, select the connected iPhone, and run/build through Xcode. Device installation may require Developer Mode on the iPhone.
+This builds an unsigned **iOS Simulator** `.app` at `builds/ios/field-office-simulator.app`. It does not install on a physical iPhone. For a real iPhone, open the generated `.xcworkspace` in `ios/` after `pod install`, select your Apple team under Signing & Capabilities, select the connected iPhone, and run/build through Xcode. Device installation may require Developer Mode on the iPhone.
 
 `npm run package:ios` packages the committed source and generated iOS project into the source ZIP. Uncommitted edits, dependencies, local signing settings, room data and credentials are excluded. Its `BUILD-SOURCE.json` identifies the source revision. It remains source code, not an IPA.
 
@@ -54,9 +54,9 @@ npm run build
 npm run start:lan
 ```
 
-Keep the Mac and phones on the same reachable LAN. Enter the printed LAN address in the native app, for example `http://192.168.2.58:8787` or `http://Tejass-Laptop.local:8787`. The Android emulator can reach the host through `http://10.0.2.2:8787`. Phone localhost refers to the phone itself.
+Keep computers and phones on the same reachable Wi-Fi/LAN. The service announces itself as `_fieldoffice._tcp`; native apps discover it and fetch its public rooms automatically. If the network blocks multicast, Connection settings accepts the printed LAN address. The Android emulator can reach the host through `http://10.0.2.2:8787`. Phone localhost refers to the phone itself.
 
-`EXPO_PUBLIC_ROOM_SERVER` may provide a default at build time; the address remains editable in the entry screen. Room codes belong to one server, so all players must use that server. The previously reported Android Chrome LAN connectivity issue has not been confirmed resolved by a physical-phone test.
+`EXPO_PUBLIC_ROOM_SERVER` may provide an optional default at build time. Each discovered room retains its server address; code joins locate the room across discovered servers. The user confirmed physical Android hosting through the computer service after connecting to Wi-Fi. The current app still requires that computer service; phone-only server hosting is the next requested feature.
 
 ## Native behavior
 

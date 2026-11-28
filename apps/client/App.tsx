@@ -43,7 +43,7 @@ export default function App() {
   }, [dark]);
   const theme = dark ? palette.dark : palette.light;
   const props = { client, connection, theme, dark, onToggleTheme: () => setDark(value => !value) };
-  return <SafeAreaProvider><StatusBar barStyle={dark ? 'light-content' : 'dark-content'}/><SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+  return <SafeAreaProvider><StatusBar barStyle={dark ? 'light-content' : 'dark-content'}/><SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
     {!!connection.room && <HostRecovery client={client} connection={connection} theme={theme}/>}
     {!connection.room ? <RoomEntry {...props}/> : connection.room.queue?.some(p => p.id === connection.room!.youId) ? <WaitingRoom {...props}/> : connection.room.game ? <GameTable {...props} reducedMotion={reducedMotion} onToggleMotion={() => setReducedMotion(value => !value)}/> : <MatchLobby {...props}/>}
   </KeyboardAvoidingView></SafeAreaView></SafeAreaProvider>;

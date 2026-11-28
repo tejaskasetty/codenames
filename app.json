@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "The Field Office",
+    "name": "Codenames",
     "slug": "field-office",
     "version": "0.1.0",
     "orientation": "default",
@@ -10,11 +10,14 @@
       "bundleIdentifier": "com.fieldoffice.prototype",
       "buildNumber": "1",
       "infoPlist": {
-        "NSLocalNetworkUsageDescription": "Connect to your host\u2019s Codenames room on the same Wi-Fi network.",
+        "NSLocalNetworkUsageDescription": "Find and join Codenames games on your Wi-Fi network.",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         },
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSBonjourServices": [
+          "_fieldoffice._tcp"
+        ]
       }
     },
     "android": {
@@ -36,7 +39,7 @@
       ]
     },
     "web": {
-      "name": "Codenames \u2014 The Field Office"
+      "name": "Codenames"
     },
     "scheme": "fieldoffice",
     "plugins": [

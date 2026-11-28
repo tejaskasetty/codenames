@@ -129,3 +129,26 @@ In the live browser flow, all four reserved players left `3FW83D`. After 554 sec
 All 92 tests in the isolated commit source passed. They include the earlier clue, lobby, timer, join-queue and rejoining checks, plus vote eligibility, ties, changing votes, host return, player-authenticated presence, disconnected candidates, guard races, pre-round cleanup, and SQLite restart persistence for votes and inactivity deadlines. Presence-only changes are delivered without bumping game revisions, and backgrounding during a command does not leave the resumed client busy.
 
 TypeScript and the production web/server build passed for that isolated source. Android and iOS Metro/Hermes exports also passed; these are JavaScript compilation artifacts, not installable APK/IPA builds. Physical native-device interactions were not tested. No hosted service was changed.
+
+
+## Native Android and LAN discovery checkpoint
+
+November 27, 2026. The Android app is named **Codenames**. Its current installable test APK is `builds/android/codenames.apk`; build products and signing credentials remain outside Git.
+
+### Native UI evidence
+
+The user explicitly authorized ADB/UIAutomator for the Android emulator. Native checks covered the Nearby devices permission, entry rendering, host/join text inputs, public/private controls, the public-room directory, and joining the listed public QA room as a distinct player. The on-screen keyboard initially covered the host-name field; Android keyboard avoidance was corrected and the focused field was visibly checked above the keyboard. The default graphics renderer blinked across the full display; software rendering was confirmed stable by the user. Native captures are saved in `design/mockups/revision-7/`.
+
+### Automatic discovery and physical phone
+
+Computer room services announce `_fieldoffice._tcp` with the application/protocol marker. Native clients collect public rooms across discovered hosts, retain the correct server with each room, and locate code-only rooms without transmitting credentials to other hosts. The native entry shares the normal host/join layout; a manual address is only available in collapsed Connection settings. macOS uses its system Bonjour publisher, with the JavaScript Bonjour implementation for other platforms.
+
+The native Bonjour advertisement was resolved in a separate macOS process. Android emulator UI checks used the virtual-network fallback under Connection settings. The user then installed the APK on a physical Android phone and confirmed hosting works after connecting the phone to Wi-Fi. This is user-confirmed physical hosting through a reachable computer service, rather than a completed automated physical-device match.
+
+### Current boundary and next requested feature
+
+This checkpoint still needs a running room service on a computer. A phone can create and control a room on that service, but cannot yet run the authoritative LAN server itself. Independent phone hosting, without a laptop, is the next requested feature. iPhone compilation/signing also remains dependent on full Xcode and an Apple signing setup.
+
+### Validation
+
+All 95 automated checks passed. TypeScript and the production web/server build passed. The renamed ARM64 Android APK built successfully, its signature verified, its application label was checked as Codenames, and it was installed over the previous emulator build. No hosted site, cloud build or app-store submission was started.
