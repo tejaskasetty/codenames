@@ -13,7 +13,7 @@ export interface HostRecoveryView {
   votesNeeded: number; tallies: Record<string, number>; yourVote: string | null;
 }
 export interface RoomPresenceView { onlinePlayerIds: string[]; absentPlayerIds: string[]; hostRecovery: HostRecoveryView | null }
-export interface PresenceSaveGuard { hostId?: string; hostAbsentBefore?: number; inactiveBefore?: number }
+export interface PresenceSaveGuard { hostId?: string; hostAbsentBefore?: number; inactiveBefore?: number; removedPlayers?: { ids: string[]; absentBefore: number } }
 
 export const playerOnline = (presence: PresenceSnapshot, playerId: string, now: number) =>
   !!presence[playerId]?.connected && now - presence[playerId].lastSeenAt < ONLINE_WINDOW_MS;
@@ -23,14 +23,15 @@ export function roomIdleClosesAt(room: RoomState, presence: PresenceSnapshot, no
 }
 
 export function hostRecovery(room: RoomState, presence: PresenceSnapshot, now: number, playerId = ''): HostRecoveryView | null {
-  if (!room.hostId || room.endedAt != null || playerOnline(presence, room.hostId, now)) return null;
-  const availableAt = (presence[room.hostId]?.lastSeenAt ?? room.presenceStartedAt ?? now) + HOST_RECOVERY_MS;
+  if (!room.hostId || room.endedAt != null || room.players.some(p => p.id === room.hostId) && playerOnline(presence, room.hostId, now)) return null;
+  const departure = room.hostDeparture?.playerId === room.hostId ? room.hostDeparture : null;
+  const availableAt = (departure?.at ?? presence[room.hostId]?.lastSeenAt ?? room.presenceStartedAt ?? now) + HOST_RECOVERY_MS;
   const candidateIds = room.players.filter(p => p.id !== room.hostId && playerOnline(presence, p.id, now)).map(p => p.id);
   const tallies: Record<string, number> = Object.fromEntries(candidateIds.map(id => [id, 0]));
   for (const [voter, candidate] of Object.entries(room.hostVotes || {}))
     if (candidateIds.includes(voter) && candidateIds.includes(candidate)) tallies[candidate]++;
   return { hostId: room.hostId, availableAt, candidateIds, tallies,
-    canChoose: now >= availableAt && candidateIds.includes(playerId),
+    canChoose: candidateIds.length > 1 && now >= availableAt && candidateIds.includes(playerId),
     votesNeeded: Math.floor(candidateIds.length / 2) + 1,
     yourVote: candidateIds.includes(playerId) && candidateIds.includes(room.hostVotes?.[playerId] || '') ? room.hostVotes![playerId] : null };
 }
@@ -42,14 +43,26 @@ export function maintainRoomPresence(room: RoomState, presence: PresenceSnapshot
   if (room.presenceStartedAt == null) return { ...room, presenceStartedAt: now, hostVotes: {} };
   const idleDeadline = roomIdleClosesAt(room, presence, now);
   if (now >= idleDeadline) return { ...room, endedAt: idleDeadline, endReason: 'inactive', stageDeadlineAt: null, hostVotes: {} };
+  // A team choice reserves the seat. Unassigned lobby visitors get a short
+  // refresh/reconnect grace period, then release both their name and their seat.
+  const departed = room.phase === 'lobby' ? room.players.filter(p => !p.team &&
+    now >= (presence[p.id]?.lastSeenAt ?? room.presenceStartedAt) + ONLINE_WINDOW_MS) : [];
+  if (departed.length) {
+    const ids = new Set(departed.map(p => p.id));
+    const host = departed.find(p => p.id === room.hostId);
+    room = { ...room, players: room.players.filter(p => !ids.has(p.id)),
+      hostDeparture: host ? { playerId: host.id, name: host.name, at: presence[host.id]?.lastSeenAt ?? room.presenceStartedAt!, reason: 'disconnected' } : room.hostDeparture,
+      selections: Object.fromEntries(Object.entries(room.selections || {}).filter(([id]) => !ids.has(id))) };
+  }
   const recovery = hostRecovery(room, presence, now);
   const votes = room.hostVotes || {};
-  if (!recovery) return Object.keys(votes).length ? { ...room, hostVotes: {} } : room;
+  if (!recovery) return Object.keys(votes).length || room.hostDeparture ? { ...room, hostVotes: {}, hostDeparture: null } : room;
   const validVotes = Object.fromEntries(Object.entries(votes).filter(([voter, candidate]) =>
     recovery.candidateIds.includes(voter) && recovery.candidateIds.includes(candidate)));
   if (now >= recovery.availableAt) {
-    const winner = recovery.candidateIds.find(id => recovery.tallies[id] >= recovery.votesNeeded);
-    if (winner) return { ...room, hostId: winner, hostVotes: {}, lastHostChange: { from: room.hostId, to: winner, at: now } };
+    const winner = recovery.candidateIds.length === 1 ? recovery.candidateIds[0]
+      : recovery.candidateIds.find(id => recovery.tallies[id] >= recovery.votesNeeded);
+    if (winner) return { ...room, hostId: winner, hostVotes: {}, hostDeparture: null, lastHostChange: { from: room.hostId, to: winner, at: now } };
   }
   return Object.keys(validVotes).length !== Object.keys(votes).length ? { ...room, hostVotes: validVotes } : room;
 }

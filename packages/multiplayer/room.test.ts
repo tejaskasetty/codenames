@@ -370,3 +370,20 @@ test('countdown mode is host-only, fixed for the match and strict for legacy roo
   const old = projectRoom(legacy as RoomState, 'r2'); assert.equal(old.timerMode, 'strict');
   assert.equal(expireRoomStage(legacy as RoomState, 6000).game!.activeTeam, 'blue');
 });
+
+
+test('leaving a selected team clears only that player’s team, role and readiness before a match', () => {
+  let room = applyRoomCommand(newRoom('ABC234', player('host')), 'host', { type: 'join-team', team: 'red' });
+  room = joinRoom(room, player('other'));
+  room = applyRoomCommand(room, 'host', { type: 'set-role', role: 'spymaster' });
+  room = applyRoomCommand(room, 'host', { type: 'lock-role', locked: true });
+  const next = applyRoomCommand(room, 'host', { type: 'leave-team' });
+  assert.equal(next.players[0].team, null); assert.equal(next.players[0].teamLocked, false);
+  assert.equal(next.players[0].role, 'operative'); assert.equal(next.players[0].roundReady, false);
+  assert.deepEqual(next.players[1], room.players[1]); assert.equal(room.players[0].team, 'red');
+  assert.deepEqual(applyRoomCommand(next, 'host', { type: 'leave-team' }), next);
+  assert.throws(() => applyRoomCommand(roles(), 'host', { type: 'leave-team' }), /fixed/);
+  assert.throws(() => applyRoomCommand(playing(), 'host', { type: 'leave-team' }), /fixed/);
+  const queued = joinRoom(playing(), player('waiting'));
+  assert.throws(() => applyRoomCommand(queued, 'waiting', { type: 'leave-team' }), /Wait/);
+});

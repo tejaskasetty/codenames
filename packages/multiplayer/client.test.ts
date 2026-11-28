@@ -171,6 +171,8 @@ test('presence changes update clients even when the game revision has not change
   const host = new RoomClient({ serverUrl: 'http://presence.local' }); const guest = new RoomClient({ serverUrl: 'http://presence.local' });
   try {
     await host.connect('Presence host'); const code = host.getSnapshot().room!.code; await guest.connect('Presence guest', code);
+    await host.command({ type: 'join-team', team: 'red' });
+    await guest.command({ type: 'join-team', team: 'blue' });
     await guest.refresh(); const before = guest.getSnapshot().room!;
     now += 16000; await guest.refresh(); const after = guest.getSnapshot().room!;
     assert.equal(after.revision, before.revision); assert.notEqual(after, before);
@@ -222,5 +224,37 @@ test('backgrounding during an in-flight command does not leave the resumed clien
     assert.equal(client.getSnapshot().busy, false); assert.equal(client.getSnapshot().status, 'connected');
     await client.command({ type: 'set-role', role: 'spymaster' });
     assert.equal(client.getSnapshot().room!.players[0].role, 'spymaster');
+  } finally { client.dispose(); }
+});
+
+test('Exit lobby releases a locked seat and keeps a link to rejoin with a fresh identity', async context => {
+  const api = createApi(new MemoryRoomStore());
+  context.mock.method(globalThis, 'fetch', (input: string, init?: RequestInit) => api(new Request(input, init)));
+  const saved = new Map<string, string>();
+  const storage = { getItem: async (key: string) => saved.get(key) || null, setItem: async (key: string, value: string) => { saved.set(key, value); }, removeItem: async (key: string) => { saved.delete(key); } };
+  const client = new RoomClient({ serverUrl: 'http://phone.local', storage });
+  try {
+    await client.connect('Leaving player'); await client.command({ type: 'join-team', team: 'red' });
+    await client.leaveLobby();
+    assert.equal(client.getSnapshot().room, null); assert.equal(client.getSnapshot().resumable, true);
+    assert.equal(client.getSnapshot().previousRoom!.seatReserved, false); assert.equal(saved.size, 1);
+    await client.rejoin();
+    assert.equal(client.getSnapshot().room!.players[0].name, 'Leaving player');
+    assert.equal(client.getSnapshot().room!.players[0].team, null);
+  } finally { client.dispose(); }
+});
+
+
+test('returning after an unassigned seat expires offers rejoin with the same name and a fresh seat', async context => {
+  let now = 1_000_000; const api = createApi(new MemoryRoomStore(), { now: () => now });
+  context.mock.method(globalThis, 'fetch', (input: string, init?: RequestInit) => api(new Request(input, init)));
+  const client = new RoomClient({ serverUrl: 'http://presence.local' });
+  try {
+    await client.connect('Away visitor'); const before = client.getSnapshot().room!;
+    client.setActive(false); await new Promise(resolve => setTimeout(resolve, 0));
+    now += 16000; await api.sweepInactiveRooms(); client.setActive(true); await client.refresh();
+    assert.equal(client.getSnapshot().room, null); assert.equal(client.getSnapshot().previousRoom!.seatReserved, false);
+    await client.rejoin(); const after = client.getSnapshot().room!;
+    assert.equal(after.code, before.code); assert.notEqual(after.youId, before.youId); assert.equal(after.players[0].name, 'Away visitor');
   } finally { client.dispose(); }
 });

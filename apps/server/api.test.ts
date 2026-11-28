@@ -398,7 +398,7 @@ test('embedded card clues are rejected by the API without changing the turn or d
 });
 
 
-test('leaving an unlocked lobby seat releases only the authenticated name and transfers hosting', async () => {
+test('leaving an unlocked lobby seat releases only the authenticated name and starts host recovery', async () => {
   const api = createApi(new MemoryRoomStore());
   const host = (await (await api(request('/api/rooms', 'POST', { name: 'Leave host' }))).json()).credentials as Session;
   const joinPlayer = async (name: string) => (await (await api(request(`/api/rooms/${host.code}/join`, 'POST', { name }))).json()).credentials as Session;
@@ -413,7 +413,7 @@ test('leaving an unlocked lobby seat releases only the authenticated name and tr
   const returned = await joinPlayer('Guest'); assert.notEqual(returned.playerId, guest.playerId);
   await api(request(`/api/rooms/${host.code}/leave`, 'POST', undefined, host.token));
   const transferred = (await (await api(request(`/api/rooms/${host.code}`, 'GET', undefined, other.token))).json()).room;
-  assert.equal(transferred.hostId, other.playerId); assert.ok(!transferred.players.some((p: {id: string}) => p.id === host.playerId));
+  assert.equal(transferred.hostId, host.playerId); assert.equal(transferred.hostDeparture.reason, 'left'); assert.equal(transferred.presence.hostRecovery.canChoose, false); assert.ok(!transferred.players.some((p: {id: string}) => p.id === host.playerId));
 });
 
 test('match seats and locked waiting requests remain reserved, while unlocked waiting names are released', async () => {
@@ -440,7 +440,7 @@ test('match seats and locked waiting requests remain reserved, while unlocked wa
   assert.equal(after.stageDeadlineAt, f.room.stageDeadlineAt);
 });
 
-test('an empty public lobby is hidden and can be rejoined after SQLite restart with a new host session', async () => {
+test('an empty public lobby is hidden and can be rejoined after SQLite restart with a pending host recovery countdown', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'field-office-leave-')); const filename = join(directory, 'rooms.sqlite');
   let store = new SqliteRoomStore(filename, resolve('drizzle'));
   try {
@@ -451,9 +451,24 @@ test('an empty public lobby is hidden and can be rejoined after SQLite restart w
     assert.deepEqual((await (await api(request('/api/rooms'))).json()).rooms, []);
     store.close(); store = new SqliteRoomStore(filename, resolve('drizzle')); api = createApi(store);
     const joined = await (await api(request(`/api/rooms/${code}/join`, 'POST', { name: 'Returning host' }))).json();
-    assert.equal(joined.room.code, code); assert.equal(joined.room.hostId, joined.credentials.playerId);
+    assert.equal(joined.room.code, code); assert.equal(joined.room.hostId, hosted.credentials.playerId); assert.equal(joined.room.presence.hostRecovery.canChoose, false);
     assert.notEqual(joined.credentials.playerId, hosted.credentials.playerId); assert.equal(joined.room.players.length, 1);
     assert.equal((await api(request(`/api/rooms/${code}`, 'GET', undefined, token))).status, 401);
     assert.equal((await (await api(request('/api/rooms'))).json()).rooms[0].code, code);
   } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('explicit Leave lobby releases a locked pre-game seat but keeps active-round identities reserved', async () => {
+  const api = createApi(new MemoryRoomStore());
+  const host = (await (await api(request('/api/rooms', 'POST', { name: 'Leaving host' }))).json()).credentials as Session;
+  const guest = (await (await api(request(`/api/rooms/${host.code}/join`, 'POST', { name: 'Remaining' }))).json()).credentials as Session;
+  const current = (await (await api(request(`/api/rooms/${host.code}`, 'GET', undefined, host.token))).json()).room;
+  assert.equal((await api(request(`/api/rooms/${host.code}/commands`, 'POST', { expectedRevision: current.revision, commandId: 'lock-leaving-host', command: { type: 'join-team', team: 'red' } }, host.token))).status, 200);
+  assert.deepEqual(await (await api(request(`/api/rooms/${host.code}/leave`, 'POST', { releaseSeat: true }, host.token))).json(), { seatReserved: false });
+  const after = (await (await api(request(`/api/rooms/${host.code}`, 'GET', undefined, guest.token))).json()).room;
+  assert.equal(after.hostId, host.playerId); assert.equal(after.players.length, 1);
+  assert.equal(after.hostDeparture.reason, 'left'); assert.equal(after.presence.hostRecovery.canChoose, false);
+  assert.equal((await api(request(`/api/rooms/${host.code}/join`, 'POST', { name: 'Leaving host' }))).status, 201);
+  const active = await timedFixture();
+  assert.deepEqual(await (await active.api(request('/api/rooms/TMR234/leave', 'POST', { releaseSeat: true }, active.tokens[0]))).json(), { seatReserved: true });
 });

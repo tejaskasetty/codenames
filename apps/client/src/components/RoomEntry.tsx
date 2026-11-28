@@ -69,7 +69,7 @@ export function RoomEntry({ client, connection, theme: t, dark, onToggleTheme }:
         <Label color={t.blue}>YOUR PREVIOUS ROOM</Label>
         <Text accessibilityRole="header" style={{ color: t.ink, fontFamily: fonts.serif, fontSize: 29 }}>Return to room {connection.previousRoom.code}</Text>
         <Text style={[s.body, { color: t.ink }]}>{connection.previousRoom.name ? `Continue as ${connection.previousRoom.name}. ` : ''}{connection.previousRoom.seatReserved
-          ? 'Your seat, team and role are saved.' : 'Your unlocked seat was released. Join again with the same name if it is still available.'}</Text>
+          ? 'Your seat, team and role are saved.' : 'Your seat was released. Join again with the same name if it is still available.'}</Text>
         <ActionButton theme={t} onPress={() => { void client.rejoin(); }} disabled={connection.busy || connection.status === 'connecting'} icon="radio">Rejoin room {connection.previousRoom.code}</ActionButton>
       </View>}
       <View style={{ paddingTop: compact ? 30 : 49, paddingBottom: 34, gap: 12 }}><Label color={t.red}>GOOD COMPANY. WELL-KEPT SECRETS.</Label><Text accessibilityRole="header" style={[s.title, { color: t.ink, fontSize: compact ? 39 : 56, lineHeight: compact ? 46 : 65 }]}>One room.{compact ? '\n' : ' '}A thousand connections.</Text><Text style={[s.body, { color: t.secondary, maxWidth: 620 }]}>Host a match, share the code and gather your team. Every device joins the same table.</Text></View>

@@ -38,6 +38,7 @@ export interface RoomState {
   recentCommands: string[]; createdAt: number; expiresAt: number;
   presenceStartedAt?: number; hostVotes?: Record<string, string>; endedAt?: number | null; endReason?: 'inactive';
   lastHostChange?: { from: string; to: string; at: number } | null;
+  hostDeparture?: { playerId: string; name: string; at: number; reason: 'left' | 'disconnected' } | null;
 }
 export interface RoomView extends Omit<RoomState, 'players' | 'game' | 'recentCommands' | 'queue' | 'hostVotes'> {
   players: PublicPlayer[]; game: GameView | null; youId: string; winsNeeded: number;
@@ -51,12 +52,13 @@ export interface PublicRoomSummary {
 export function publicRoomSummary(room: RoomState, now: number, presence?: PresenceSnapshot): PublicRoomSummary | null {
   if (room.endedAt != null || presence && now >= roomIdleClosesAt(room, presence, now)) return null;
   if (roomVisibility(room) !== 'public' || room.expiresAt <= now || room.players.length === 0 || room.players.length + (room.queue?.length || 0) >= 40) return null;
-  return { code: room.code, hostName: room.players.find(p => p.id === room.hostId)?.name || 'Host',
+  return { code: room.code, hostName: room.players.find(p => p.id === room.hostId)?.name || room.hostDeparture?.name || 'Host',
     playerCount: room.players.length, phase: room.phase, bestOf: room.bestOf, round: room.round };
 }
 export type RoomCommand =
   | { type: 'vote-host'; hostId: string; playerId: string }
   | { type: 'join-team'; team: Team }
+  | { type: 'leave-team' }
   | { type: 'set-team'; team: Team }
   | { type: 'lock-team'; locked: boolean }
   | { type: 'set-format'; bestOf: number }
@@ -115,21 +117,22 @@ export function joinRoom(room: RoomState, player: RoomPlayer): RoomState {
   const everyone = [...room.players, ...(room.queue || [])];
   if (everyone.length >= 40) throw new RoomError('This room is full.');
   if (everyone.some(p => p.name.toLocaleLowerCase() === player.name.toLocaleLowerCase())) throw new RoomError('That name is already in this room.');
-  return room.phase === 'lobby' ? { ...room, hostId: room.players.length ? room.hostId : player.id, players: [...room.players, player] }
+  return room.phase === 'lobby' ? { ...room, hostId: room.hostId || player.id, players: [...room.players, player] }
     : { ...room, queue: [...(room.queue || []), { ...player, approved: false }] };
 }
-/** Leaving the menu releases only an unreserved seat; match participants keep theirs. */
-export function leaveRoom(room: RoomState, actorId: string, now = Date.now()): { room: RoomState; seatReserved: boolean } {
+/** A team reserves a seat until explicit exit; a departed host starts a recovery countdown. */
+export function leaveRoom(room: RoomState, actorId: string, now = Date.now(), releaseSeat = false): { room: RoomState; seatReserved: boolean } {
   const player = room.players.find(p => p.id === actorId);
   const queued = (room.queue || []).find(p => p.id === actorId);
   if (!player && !queued) throw new RoomError('Your player session is no longer in this room.', 401);
-  if (queued) return queued.teamLocked ? { room, seatReserved: true }
+  if (queued) return queued.teamLocked && !releaseSeat ? { room, seatReserved: true }
     : { room: { ...room, queue: room.queue.filter(p => p.id !== actorId) }, seatReserved: false };
-  if (room.phase !== 'lobby' || player!.teamLocked) return { room, seatReserved: true };
+  const canRelease = room.phase === 'lobby' || releaseSeat && room.phase === 'roles';
+  if (!canRelease || player!.team !== null && !releaseSeat) return { room, seatReserved: true };
   const players = room.players.filter(p => p.id !== actorId);
-  const hostId = room.hostId === actorId ? players[0]?.id || '' : room.hostId;
-  return { room: { ...room, players, hostId, hostVotes: hostId !== room.hostId ? {} : room.hostVotes,
-    lastHostChange: hostId && hostId !== room.hostId ? { from: room.hostId, to: hostId, at: now } : room.lastHostChange,
+  const hostLeft = room.hostId === actorId;
+  return { room: { ...room, players, hostVotes: hostLeft ? {} : room.hostVotes,
+    hostDeparture: hostLeft ? { playerId: actorId, name: player!.name, at: now, reason: 'left' } : room.hostDeparture,
     selections: Object.fromEntries(Object.entries(room.selections || {}).filter(([id]) => id !== actorId)) }, seatReserved: false };
 }
 export function teamsReady(room: { players: readonly Pick<RoomPlayer, 'team' | 'teamLocked'>[] }) {
@@ -206,6 +209,9 @@ export function applyRoomCommand(room: RoomState, actorId: string, command: Room
       if (!['red', 'blue'].includes(command.team)) throw new RoomError('Choose Red or Blue.');
       if (player.team !== command.team) { player.role = 'operative'; player.roundReady = false; }
       player.team = command.team; player.teamLocked = true; break;
+    case 'leave-team':
+      phase('lobby');
+      player.team = null; player.teamLocked = false; player.role = 'operative'; player.roundReady = false; break;
     case 'set-team':
       phase('lobby');
       if (!['red', 'blue'].includes(command.team)) throw new RoomError('Choose Red or Blue.');

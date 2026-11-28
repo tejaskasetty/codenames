@@ -1,5 +1,5 @@
 import { applyRoomCommand, cleanName, expireRoomStage, joinRoom, leaveRoom, newRoom, projectRoom, validVisibility, RoomError, type RoomCommand, type RoomPlayer, type RoomState } from '../../packages/multiplayer/room';
-import { HOST_RECOVERY_MS, INACTIVE_ROOM_MESSAGE, ROOM_IDLE_MS, maintainRoomPresence } from '../../packages/multiplayer/presence';
+import { HOST_RECOVERY_MS, INACTIVE_ROOM_MESSAGE, ONLINE_WINDOW_MS, ROOM_IDLE_MS, maintainRoomPresence, roomIdleClosesAt } from '../../packages/multiplayer/presence';
 import type { RoomStore } from './store';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -37,16 +37,28 @@ async function load(store: RoomStore, roomCode: string, now: number) {
 export function createApi(store: RoomStore, options: { now?: () => number } = {}) {
   const now = options.now || Date.now;
   const project = async (room: RoomState, playerId: string) => projectRoom(room, playerId, now(), await store.getPresence(room.code));
-  async function currentRoom(roomCode: string): Promise<RoomState> {
+  async function currentRoom(roomCode: string, returning?: Request): Promise<RoomState> {
     for (let attempt = 0; attempt < 8; attempt++) {
       const room = await load(store, roomCode, now());
       const time = now();
-      const maintained = maintainRoomPresence(room, await store.getPresence(roomCode), time);
+      let presence = await store.getPresence(roomCode);
+      // Authenticate a reconnect before pruning/electing, but never revive a room
+      // whose all-player inactivity deadline has already passed.
+      if (returning && attempt === 0 && time < roomIdleClosesAt(room, presence, time)) {
+        const player = await authenticate(returning, room);
+        await store.setPresence(roomCode, player.id, time, true);
+        presence = await store.getPresence(roomCode);
+      }
+      const maintained = maintainRoomPresence(room, presence, time);
       const expired = expireRoomStage(maintained, time);
       if (expired === room) return room;
       expired.revision = room.revision + 1;
-      const guard = expired.endedAt != null ? { inactiveBefore: time - ROOM_IDLE_MS }
-        : expired.hostId !== room.hostId ? { hostId: room.hostId, hostAbsentBefore: time - HOST_RECOVERY_MS } : undefined;
+      const removedIds = room.players.filter(p => !expired.players.some(remaining => remaining.id === p.id)).map(p => p.id);
+      const guard = {
+        ...(expired.endedAt != null ? { inactiveBefore: time - ROOM_IDLE_MS } : {}),
+        ...(expired.hostId !== room.hostId && room.players.some(p => p.id === room.hostId) ? { hostId: room.hostId, hostAbsentBefore: time - HOST_RECOVERY_MS } : {}),
+        ...(removedIds.length ? { removedPlayers: { ids: removedIds, absentBefore: time - ONLINE_WINDOW_MS } } : {}),
+      };
       if (await store.save(expired, room.revision, guard)) {
         if (expired.endedAt != null) throw new RoomError(INACTIVE_ROOM_MESSAGE, 410);
         return expired;
@@ -81,7 +93,7 @@ export function createApi(store: RoomStore, options: { now?: () => number } = {}
       }
       const match = url.pathname.match(/^\/api\/rooms\/([A-Z2-9]{6})(?:\/(join|commands|leave|presence))?$/);
       if (!match) return json({ error: 'Not found.' }, 404);
-      const roomCode = match[1]; let room = await currentRoom(roomCode);
+      const roomCode = match[1]; let room = await currentRoom(roomCode, !match[2] && request.method === 'GET' || match[2] === 'commands' && request.method === 'POST' ? request : undefined);
       if (match[2] === 'join' && request.method === 'POST') {
         const input = await body(request); const joined = await makePlayer(input.name);
         for (let attempt = 0; attempt < 5; attempt++) {
@@ -102,10 +114,18 @@ export function createApi(store: RoomStore, options: { now?: () => number } = {}
         return json({ disconnected: true });
       }
       if (match[2] === 'leave' && request.method === 'POST') {
+        const raw = await request.text();
+        let releaseSeat = false;
+        if (raw) {
+          if (raw.length > 8192) throw new RoomError('Request is too large.', 413);
+          let input; try { input = JSON.parse(raw); } catch { throw new RoomError('Send a valid JSON request.'); }
+          if (!input || typeof input !== 'object' || Array.isArray(input) || input.releaseSeat !== undefined && typeof input.releaseSeat !== 'boolean') throw new RoomError('Choose whether to release the lobby seat.');
+          releaseSeat = input.releaseSeat === true;
+        }
         await store.setPresence(roomCode, player.id, now(), false);
         for (let attempt = 0; attempt < 5; attempt++) {
           room = await currentRoom(roomCode);
-          const leaving = leaveRoom(room, player.id, now());
+          const leaving = leaveRoom(room, player.id, now(), releaseSeat);
           if (leaving.seatReserved) return json({ seatReserved: true });
           leaving.room.revision = room.revision + 1;
           if (await store.save(leaving.room, room.revision)) return json({ seatReserved: false });
@@ -125,14 +145,14 @@ export function createApi(store: RoomStore, options: { now?: () => number } = {}
       const command = input.command as RoomCommand;
       // Absolute choices affect only this actor. Revalidate them against the newest
       // room so unrelated joins/readiness updates do not require a second click.
-      const personalChoice = ['vote-host', 'join-team', 'set-team', 'lock-team', 'set-role', 'lock-role', 'set-selection'].includes(command.type);
+      const personalChoice = ['vote-host', 'join-team', 'leave-team', 'set-team', 'lock-team', 'set-role', 'lock-role', 'set-selection'].includes(command.type);
       for (let attempt = 0; attempt < 5; attempt++) {
         room = await currentRoom(roomCode);
         if (room.recentCommands.includes(key)) return json({ room: await project(room, player.id) });
         if (!personalChoice && input.expectedRevision !== room.revision) return json({ error: 'The room changed. Review the latest state and try again.', room: await project(room, player.id) }, 409);
         const next = applyRoomCommand(room, player.id, command, now(), secureRandom, await store.getPresence(roomCode));
         next.revision = room.revision + 1; next.recentCommands = [...room.recentCommands.slice(-99), key];
-        const guard = next.hostId !== room.hostId ? { hostId: room.hostId, hostAbsentBefore: now() - HOST_RECOVERY_MS } : undefined;
+        const guard = next.hostId !== room.hostId && room.players.some(p => p.id === room.hostId) ? { hostId: room.hostId, hostAbsentBefore: now() - HOST_RECOVERY_MS } : undefined;
         if (await store.save(next, room.revision, guard)) return json({ room: await project(next, player.id) });
         room = await currentRoom(roomCode);
         if (!personalChoice) break;

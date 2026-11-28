@@ -114,6 +114,15 @@ export class RoomClient {
       this.accept(data.room);
     } catch (error) {
       if (generation !== this.generation) return;
+      if ((error as {status?:number}).status === 401 && credentials.name) {
+        this.credentials = { ...credentials, released: true, atMenu: true };
+        await this.remember();
+        if (generation !== this.generation) return;
+        this.update({ room: null, status: 'idle', busy: false, resumable: true,
+          previousRoom: { code: credentials.code, name: credentials.name, seatReserved: false },
+          error: 'Your seat was released while you were away. Rejoin the room to choose a team.' });
+        return;
+      }
       if ([401, 404, 410].includes((error as {status?:number}).status || 0)) {
         this.disconnect(); this.update({ error: (error as Error).message }); return;
       }
@@ -205,7 +214,7 @@ export class RoomClient {
     finally { if (generation === this.generation) this.update({ busy: false }); }
   };
   clearError = () => this.update({ error: '' });
-  leave = async () => {
+  leave = async (options: { releaseSeat?: boolean } = {}) => {
     const credentials = this.credentials; const room = this.state.room;
     if (!credentials || !room || this.state.busy) return;
     const member = [...room.players, ...(room.queue || [])].find(p => p.id === room.youId);
@@ -214,7 +223,7 @@ export class RoomClient {
     try {
       let seatReserved = false;
       try {
-        const sendLeave = () => this.request(`/api/rooms/${room.code}/leave`, { method: 'POST', headers: { authorization: `Bearer ${credentials.token}` } });
+        const sendLeave = () => this.request(`/api/rooms/${room.code}/leave`, { method: 'POST', headers: { authorization: `Bearer ${credentials.token}` }, ...(options.releaseSeat ? { body: JSON.stringify({ releaseSeat: true }) } : {}) });
         let result;
         try { result = await sendLeave(); }
         catch (error) {
@@ -241,6 +250,7 @@ export class RoomClient {
       throw error;
     }
   };
+  leaveLobby = () => this.leave({ releaseSeat: true });
   suspend = () => { void this.leave().catch(() => {}); };
   disconnect = () => { this.generation++; this.credentialsVersion++; clearTimeout(this.timer); this.credentials = null; this.update({ room: null, status: 'idle', busy: false, resumable: false, previousRoom: null, error: '' }); return this.persist(null); };
   dispose = () => { this.generation++; clearTimeout(this.timer); };

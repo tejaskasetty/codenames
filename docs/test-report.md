@@ -152,3 +152,20 @@ This checkpoint still needs a running room service on a computer. A phone can cr
 ### Validation
 
 All 95 automated checks passed. TypeScript and the production web/server build passed. The renamed ARM64 Android APK built successfully, its signature verified, its application label was checked as Codenames, and it was installed over the previous emulator build. No hosted site, cloud build or app-store submission was started.
+
+
+## Lobby presence, explicit exit and host countdown
+
+November 27, 2026. Lobby visitors without a team release their name and seat immediately through Back to menu or Exit lobby. A closed tab or broken connection gets a 15-second reconnect grace period, followed by cleanup on the five-second server sweep. Players on a team keep their seat and role while disconnected, whether or not the role was confirmed; an exclamation badge identifies the reserved seat. Exit lobby explicitly releases it before play or before a round. Rejoining remains available from the main menu. Individual name bubbles show players choosing a side, with removal controls for the host. Clicking the selected team clears the team, role and readiness.
+
+### Host exit and replacement
+
+An explicit host exit announces “has left the lobby” and starts a visible 60-second countdown. A disconnected host gets the corresponding connection notice and countdown. With multiple connected admitted players, the voting prompt opens only after the countdown; a majority must agree. A sole remaining connected participant becomes host automatically after the countdown. Waiting players cannot vote or host. A returning disconnected host cancels unfinished recovery, while a host who explicitly released their seat must rejoin as a fresh player. A stale in-flight heartbeat from a released host cannot cancel the vacancy.
+
+Browser room `UMKDPE` verified selected-team deselection, role/readiness reset, visible name bubbles, immediate unassigned departure, a closed unassigned tab freeing its name, disconnected reserved seats, explicit seat release, and saved rejoining. A real 60-second disconnection countdown promoted Ada automatically; the old host returned without host controls and retained the original team.
+
+In browser room `LGKX3L`, Exit Host explicitly exited. Both remaining sessions saw the departure announcement and countdown with no voting control available. After the full countdown, the voting prompt opened automatically. One vote did not transfer hosting; two votes elected Bo and preserved the remaining players’ teams and roles.
+
+### Validation
+
+All 109 automated tests pass in the isolated local-server source, which includes the committed branding and discovery baseline plus these lobby changes. Tests cover cleanup and reconnect races, SQLite heartbeat guards, role-independent seat reservation, authenticated and deduplicated team deselection, the exact host countdown boundary, explicit departure voting, sole-player fallback, host reconnect and stale heartbeats after exit. TypeScript and the production web/server build pass. Pending native-hosting and LAN edits from the other chat remain in the shared workspace and are excluded from this local-server snapshot. No physical native-device or hosted-service deployment was performed for this change.

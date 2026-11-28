@@ -27,6 +27,10 @@ export function guardedRoomSave(room: RoomState, revision: number, guard?: Prese
     sql += ' AND NOT EXISTS (SELECT 1 FROM room_presence p WHERE p.room_code = rooms.code AND p.last_seen_at > ?)';
     values.push(guard.inactiveBefore);
   }
+  for (const id of guard?.removedPlayers?.ids || []) {
+    sql += ' AND NOT EXISTS (SELECT 1 FROM room_presence p WHERE p.room_code = rooms.code AND p.player_id = ? AND p.last_seen_at > ?)';
+    values.push(id, guard!.removedPlayers!.absentBefore);
+  }
   return { sql, values };
 }
 
@@ -53,6 +57,7 @@ export class MemoryRoomStore implements RoomStore {
     const presence = this.activity.get(room.code) || {};
     if (guard?.hostId && guard.hostAbsentBefore !== undefined && presence[guard.hostId]?.lastSeenAt > guard.hostAbsentBefore) return false;
     if (guard?.inactiveBefore !== undefined && Object.values(presence).some(p => p.lastSeenAt > guard.inactiveBefore!)) return false;
+    if (guard?.removedPlayers?.ids.some(id => presence[id]?.lastSeenAt > guard.removedPlayers!.absentBefore)) return false;
     this.rooms.set(room.code, structuredClone(room)); return true;
   }
 }

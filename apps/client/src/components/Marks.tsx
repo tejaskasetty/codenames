@@ -1,7 +1,7 @@
 import React from 'react';
 import Svg, { Circle, Ellipse, G, Line, Path } from './SvgPrimitives';
 
-export type IconName = 'sun' | 'moon' | 'help' | 'refresh' | 'eye' | 'key' | 'check' | 'close' | 'radio' | 'chevron' | 'flag' | 'plus' | 'minus' | 'shield' | 'layers' | 'clock';
+export type IconName = 'sun' | 'moon' | 'help' | 'refresh' | 'eye' | 'key' | 'check' | 'close' | 'radio' | 'chevron' | 'flag' | 'plus' | 'minus' | 'shield' | 'layers' | 'clock' | 'disconnected';
 const paths: Record<IconName, string> = {
   sun: 'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
   moon: 'M20.5 13.4A8.5 8.5 0 0 1 10.6 3.5a8.5 8.5 0 1 0 9.9 9.9Z',
@@ -15,6 +15,7 @@ const paths: Record<IconName, string> = {
   plus: 'M12 5v14M5 12h14', minus: 'M5 12h14',
   shield: 'M12 2 3 6v6c0 5 9 10 9 10s9-5 9-10V6Z',
   layers: 'm2 8 10-6 10 6-10 6Zm0 5 10 6 10-6M2 18l10 6 10-6',
+  disconnected: 'M12 7v6m0 4h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
   clock: 'M12 7v5l3 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
 };
 export function Icon({ name, size = 20, color = 'currentColor', stroke = 1.6 }: { name: IconName; size?: number; color?: string; stroke?: number }) {

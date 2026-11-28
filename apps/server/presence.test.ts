@@ -41,7 +41,12 @@ async function fixture(store: RoomStore = new MemoryRoomStore(), playing = false
   }
   return { store, code, sessions, get api() { return api; }, get now() { return now; }, setNow(value: number) { now = value; },
     replace(nextStore: RoomStore) { store = nextStore; api = createApi(store, { now: () => now }); },
-    view, send, online: async (members = sessions.slice(1)) => { for (const session of members) await view(session); },
+    view, send, online: async (members = sessions.slice(1)) => {
+      // These clients stayed connected while the controlled clock advanced.
+      // Renew all their heartbeats before evaluating a sole-player takeover.
+      for (const session of members) await store.setPresence(code, session.playerId, now, true);
+      for (const session of members) await view(session);
+    },
     away: async (session: Session) => api(req(`/api/rooms/${code}/presence`, 'POST', { connected: false }, session.token)),
     vote: async (voter: Session, candidate: Session, host = sessions[0]) => send(voter, { type: 'vote-host', hostId: host.playerId, playerId: candidate.playerId }),
   };
@@ -215,4 +220,125 @@ test('the replacement host can remove a long-disconnected player before a round,
   assert.equal((await f.send(f.sessions[1], { type: 'remove-player', playerId: f.sessions[2].playerId })).status, 409);
   assert.equal((await f.send(f.sessions[1], { type: 'remove-player', playerId: f.sessions[0].playerId })).status, 200);
   assert.equal((await f.api(req(`/api/rooms/${f.code}`, 'GET', undefined, f.sessions[0].token))).status, 401);
+});
+
+
+test('unassigned visitors can refresh within grace, then disconnect cleanup releases their name and session', async () => {
+  const f = await fixture();
+  const joinVisitor = async () => (await (await f.api(req(`/api/rooms/${f.code}/join`, 'POST', { name: 'Visitor' }))).json()).credentials as Session;
+  const visitor = await joinVisitor(); await f.away(visitor);
+  f.setNow(f.now + 14000); await f.view(visitor); // A normal reload preserves the seat.
+  await f.away(visitor); f.setNow(f.now + 15000); await f.online(); await f.api.sweepInactiveRooms();
+  assert.ok(!(await f.store.get(f.code))!.players.some(p => p.id === visitor.playerId));
+  assert.equal((await f.api(req(`/api/rooms/${f.code}`, 'GET', undefined, visitor.token))).status, 401);
+  const replacement = await joinVisitor(); assert.notEqual(replacement.playerId, visitor.playerId);
+});
+
+test('team members keep their seats and show disconnected whether or not their role was confirmed', async () => {
+  const f = await fixture(); await f.send(f.sessions[1], { type: 'lock-role', locked: false });
+  await f.away(f.sessions[1]); await f.away(f.sessions[2]);
+  f.setNow(f.now + 16000); const view = await f.view(f.sessions[0]);
+  for (const session of [f.sessions[1], f.sessions[2]]) {
+    assert.ok(view.players.some(p => p.id === session.playerId));
+    assert.ok(!view.presence!.onlinePlayerIds.includes(session.playerId));
+    assert.deepEqual(await (await f.api(req(`/api/rooms/${f.code}/leave`, 'POST', { releaseSeat: true }, session.token))).json(), { seatReserved: false });
+    assert.ok(!(await f.store.get(f.code))!.players.some(p => p.id === session.playerId));
+  }
+});
+
+test('one connected participant becomes host automatically after sixty seconds without changing seats or roles', async () => {
+  const f = await fixture(); const before = (await f.store.get(f.code))!;
+  for (const session of [f.sessions[0], f.sessions[2], f.sessions[3]]) await f.away(session);
+  f.setNow(f.now + HOST_RECOVERY_MS - 1); const countdown = await f.view(f.sessions[1]);
+  assert.equal(countdown.hostId, f.sessions[0].playerId); assert.equal(countdown.presence!.hostRecovery!.canChoose, false);
+  f.setNow(f.now + 1); await f.api.sweepInactiveRooms(); const after = await f.view(f.sessions[1]);
+  assert.equal(after.hostId, f.sessions[1].playerId); assert.equal(after.presence!.hostRecovery, null);
+  assert.deepEqual(after.players.map(p => [p.id, p.team, p.role, p.roundReady]), before.players.map(p => [p.id, p.team, p.role, p.roundReady]));
+  assert.equal((await f.view(f.sessions[0])).hostId, f.sessions[1].playerId);
+});
+
+test('host reconnect at the countdown boundary is applied before automatic host recovery', async () => {
+  const f = await fixture(); await f.away(f.sessions[0]);
+  f.setNow(f.now + HOST_RECOVERY_MS - 1); await f.view(f.sessions[1]);
+  f.setNow(f.now + 1); const returned = await f.view(f.sessions[0]);
+  assert.equal(returned.hostId, f.sessions[0].playerId); assert.equal(returned.presence!.hostRecovery, null);
+});
+
+test('a reconnect racing unassigned cleanup keeps the visitor in the room', async () => {
+  class RacingStore extends MemoryRoomStore {
+    reconnect: (() => Promise<void>) | undefined;
+    override async save(room: RoomState, revision: number, guard?: PresenceSaveGuard) {
+      if (guard?.removedPlayers && this.reconnect) { const run = this.reconnect; this.reconnect = undefined; await run(); }
+      return super.save(room, revision, guard);
+    }
+  }
+  const store = new RacingStore(); const f = await fixture(store);
+  const visitor = (await (await f.api(req(`/api/rooms/${f.code}/join`, 'POST', { name: 'Racing visitor' }))).json()).credentials as Session;
+  await f.away(visitor); f.setNow(f.now + 15000);
+  store.reconnect = () => store.setPresence(f.code, visitor.playerId, f.now, true);
+  await f.api.sweepInactiveRooms(); assert.ok((await store.get(f.code))!.players.some(p => p.id === visitor.playerId));
+});
+
+test('SQLite cleanup checks the removed player heartbeat atomically', async () => {
+  const store = new SqliteRoomStore(':memory:', resolve('drizzle'));
+  try {
+    const f = await fixture(store); const before = (await store.get(f.code))!;
+    f.setNow(f.now + 15000); await store.setPresence(f.code, f.sessions[1].playerId, f.now, true);
+    const removal = { ...before, players: before.players.filter(p => p.id !== f.sessions[1].playerId), revision: before.revision + 1 };
+    assert.equal(await store.save(removal, before.revision, { removedPlayers: { ids: [f.sessions[1].playerId], absentBefore: f.now - 15000 } }), false);
+    assert.equal((await store.get(f.code))!.players.length, 4);
+  } finally { store.close(); }
+});
+
+test('team deselection is an authenticated absolute choice and duplicate delivery cannot put the player back', async () => {
+  const f = await fixture(); const before = (await f.store.get(f.code))!;
+  assert.equal((await f.send(f.sessions[1], { type: 'leave-team' }, 'same-deselect-command')).status, 200);
+  assert.equal((await f.send(f.sessions[1], { type: 'leave-team' }, 'same-deselect-command')).status, 200);
+  const after = (await f.store.get(f.code))!; assert.equal(after.revision, before.revision + 1);
+  assert.equal(after.players[1].team, null); assert.equal(after.players[1].roundReady, false);
+  assert.deepEqual(after.players[0], before.players[0]);
+  assert.deepEqual(await (await f.api(req(`/api/rooms/${f.code}/leave`, 'POST', undefined, f.sessions[1].token))).json(), { seatReserved: false });
+});
+
+
+test('an explicit host exit announces the departure and prevents voting or takeover until the countdown ends', async () => {
+  const f = await fixture();
+  assert.equal((await f.api(req(`/api/rooms/${f.code}/leave`, 'POST', { releaseSeat: true }, f.sessions[0].token))).status, 200);
+  const announced = await f.view(f.sessions[1]);
+  assert.equal(announced.hostDeparture!.name, 'Host'); assert.equal(announced.hostDeparture!.reason, 'left');
+  assert.ok(!announced.players.some(p => p.id === f.sessions[0].playerId));
+  assert.equal(announced.hostId, f.sessions[0].playerId); assert.equal(announced.presence!.hostRecovery!.availableAt, f.now + HOST_RECOVERY_MS);
+  assert.equal((await f.vote(f.sessions[1], f.sessions[2])).status, 409);
+  f.setNow(f.now + HOST_RECOVERY_MS - 1); await f.online();
+  assert.equal((await f.vote(f.sessions[1], f.sessions[2])).status, 409);
+  f.setNow(f.now + 1); await f.online();
+  assert.equal((await f.view(f.sessions[1])).presence!.hostRecovery!.canChoose, true);
+  assert.equal((await f.vote(f.sessions[1], f.sessions[2])).status, 200);
+  assert.equal((await f.store.get(f.code))!.hostId, f.sessions[0].playerId);
+  assert.equal((await f.vote(f.sessions[3], f.sessions[2])).status, 200);
+  const elected = (await f.store.get(f.code))!;
+  assert.equal(elected.hostId, f.sessions[2].playerId); assert.equal(elected.hostDeparture, null);
+});
+
+test('an explicit host exit waits the entire countdown before defaulting to the sole remaining participant', async () => {
+  const f = await fixture();
+  await f.api(req(`/api/rooms/${f.code}/leave`, 'POST', { releaseSeat: true }, f.sessions[0].token));
+  await f.away(f.sessions[2]); await f.away(f.sessions[3]);
+  f.setNow(f.now + HOST_RECOVERY_MS - 1); const pending = await f.view(f.sessions[1]);
+  assert.equal(pending.hostId, f.sessions[0].playerId);
+  f.setNow(f.now + 1); await f.api.sweepInactiveRooms();
+  assert.equal((await f.store.get(f.code))!.hostId, f.sessions[1].playerId);
+});
+
+
+test('a late in-flight heartbeat cannot cancel an exited host’s vacancy countdown', async () => {
+  const f = await fixture();
+  await f.api(req(`/api/rooms/${f.code}/leave`, 'POST', { releaseSeat: true }, f.sessions[0].token));
+  // Simulate an already-authenticated poll finishing after its seat was removed.
+  f.setNow(f.now + 5000); await f.store.setPresence(f.code, f.sessions[0].playerId, f.now, true);
+  const view = await f.view(f.sessions[1]);
+  assert.equal(view.hostDeparture!.reason, 'left'); assert.ok(view.presence!.hostRecovery);
+  f.setNow(1_000_000 + HOST_RECOVERY_MS); await f.online();
+  await f.vote(f.sessions[1], f.sessions[2]); await f.vote(f.sessions[3], f.sessions[2]);
+  assert.equal((await f.store.get(f.code))!.hostId, f.sessions[2].playerId);
 });
