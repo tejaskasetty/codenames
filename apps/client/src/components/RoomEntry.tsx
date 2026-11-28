@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Platform, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import type { ConnectionState, RoomClient } from '../../../../packages/multiplayer/client';
 import type { RoomVisibility } from '../../../../packages/multiplayer/room';
@@ -14,6 +14,12 @@ import { requireLocalNetworkAccess } from '../native/localNetwork';
 
 export function RoomEntry({ client, connection, theme: t, dark, onToggleTheme }: { client: RoomClient; connection: ConnectionState; theme: Theme; dark: boolean; onToggleTheme: () => void }) {
   const compact = useWindowDimensions().width < 760;
+  useEffect(() => {
+    if (!connection.previousRoom || !connection.resumable) return;
+    void client.checkPreviousRoom();
+    const timer = setInterval(() => { void client.checkPreviousRoom(); }, 5000);
+    return () => clearInterval(timer);
+  }, [client, connection.previousRoom?.code, connection.resumable]);
   const [visibility, setVisibility] = useState<RoomVisibility>('private');
   const [hostName, setHostName] = useState(''); const [joinName, setJoinName] = useState('');
   const [inviteCode] = useState(() => Platform.OS === 'web' ? readRoomInvite(window.location.href) : '');

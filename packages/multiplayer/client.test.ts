@@ -227,20 +227,22 @@ test('backgrounding during an in-flight command does not leave the resumed clien
   } finally { client.dispose(); }
 });
 
-test('Exit lobby releases a locked seat and keeps a link to rejoin with a fresh identity', async context => {
+test('Exit lobby releases a locked seat and lets the saved player rejoin and choose a team', async context => {
   const api = createApi(new MemoryRoomStore());
   context.mock.method(globalThis, 'fetch', (input: string, init?: RequestInit) => api(new Request(input, init)));
   const saved = new Map<string, string>();
   const storage = { getItem: async (key: string) => saved.get(key) || null, setItem: async (key: string, value: string) => { saved.set(key, value); }, removeItem: async (key: string) => { saved.delete(key); } };
   const client = new RoomClient({ serverUrl: 'http://phone.local', storage });
   try {
-    await client.connect('Leaving player'); await client.command({ type: 'join-team', team: 'red' });
+    await client.connect('Leaving player');
+    await api(new Request(`http://phone.local/api/rooms/${client.getSnapshot().room!.code}/join`, { method: 'POST', body: JSON.stringify({ name: 'Still in lobby' }) }));
+    await client.command({ type: 'join-team', team: 'red' });
     await client.leaveLobby();
     assert.equal(client.getSnapshot().room, null); assert.equal(client.getSnapshot().resumable, true);
     assert.equal(client.getSnapshot().previousRoom!.seatReserved, false); assert.equal(saved.size, 1);
     await client.rejoin();
-    assert.equal(client.getSnapshot().room!.players[0].name, 'Leaving player');
-    assert.equal(client.getSnapshot().room!.players[0].team, null);
+    const room = client.getSnapshot().room!; const me = room.players.find(p => p.id === room.youId)!;
+    assert.equal(me.name, 'Leaving player'); assert.equal(me.team, null);
   } finally { client.dispose(); }
 });
 
@@ -250,11 +252,100 @@ test('returning after an unassigned seat expires offers rejoin with the same nam
   context.mock.method(globalThis, 'fetch', (input: string, init?: RequestInit) => api(new Request(input, init)));
   const client = new RoomClient({ serverUrl: 'http://presence.local' });
   try {
-    await client.connect('Away visitor'); const before = client.getSnapshot().room!;
+    const hosted = await (await api(new Request('http://presence.local/api/rooms', { method: 'POST', body: JSON.stringify({ name: 'Visitor host' }) }))).json();
+    await client.connect('Away visitor', hosted.credentials.code); const before = client.getSnapshot().room!;
     client.setActive(false); await new Promise(resolve => setTimeout(resolve, 0));
     now += 16000; await api.sweepInactiveRooms(); client.setActive(true); await client.refresh();
     assert.equal(client.getSnapshot().room, null); assert.equal(client.getSnapshot().previousRoom!.seatReserved, false);
     await client.rejoin(); const after = client.getSnapshot().room!;
     assert.equal(after.code, before.code); assert.notEqual(after.youId, before.youId); assert.equal(after.players[0].name, 'Away visitor');
   } finally { client.dispose(); }
+});
+
+
+test('the final explicit exit clears Rejoin room and saved credentials, including after reload', async context => {
+  const api = createApi(new MemoryRoomStore());
+  context.mock.method(globalThis, 'fetch', (input: string, init?: RequestInit) => api(new Request(input, init)));
+  for (const enrolled of [false, true]) {
+    const saved = new Map<string, string>();
+    const storage = { getItem: (key: string) => saved.get(key) || null, setItem: (key: string, value: string) => { saved.set(key, value); }, removeItem: (key: string) => { saved.delete(key); } };
+    const client = new RoomClient({ serverUrl: 'http://test.local', storage });
+    try {
+      await client.connect('Last player'); if (enrolled) await client.command({ type: 'join-team', team: 'red' });
+      await client.leaveLobby();
+      assert.equal(client.getSnapshot().previousRoom, null); assert.equal(client.getSnapshot().resumable, false);
+      assert.equal(client.getSnapshot().room, null); assert.equal(client.getSnapshot().error, ''); assert.equal(saved.size, 0);
+      const reloaded = new RoomClient({ serverUrl: 'http://test.local', storage });
+      try { await reloaded.resume(); assert.equal(reloaded.getSnapshot().previousRoom, null); }
+      finally { reloaded.dispose(); }
+    } finally { client.dispose(); }
+  }
+});
+
+test('earlier leavers discard stale rejoin cards when the last player closes the room', async context => {
+  const api = createApi(new MemoryRoomStore());
+  context.mock.method(globalThis, 'fetch', (input: string, init?: RequestInit) => api(new Request(input, init)));
+  const host = new RoomClient({ serverUrl: 'http://test.local' }); const guest = new RoomClient({ serverUrl: 'http://test.local' });
+  try {
+    await host.connect('First out'); const code = host.getSnapshot().room!.code; await guest.connect('Last out', code);
+    await host.leaveLobby(); assert.ok(host.getSnapshot().previousRoom);
+    await host.checkPreviousRoom(); assert.ok(host.getSnapshot().previousRoom);
+    await guest.leaveLobby(); await host.checkPreviousRoom();
+    assert.equal(host.getSnapshot().previousRoom, null); assert.equal(host.getSnapshot().resumable, false);
+    assert.equal(guest.getSnapshot().previousRoom, null);
+  } finally { host.dispose(); guest.dispose(); }
+});
+
+test('a lost final-exit response cannot restore a rejoin card for the closed room', async context => {
+  const api = createApi(new MemoryRoomStore()); let lost = false;
+  context.mock.method(globalThis, 'fetch', async (input: string, init?: RequestInit) => {
+    const response = await api(new Request(input, init));
+    if (input.endsWith('/leave') && !lost) { lost = true; throw new TypeError('Lost final exit reply'); }
+    return response;
+  });
+  const client = new RoomClient({ serverUrl: 'http://test.local' });
+  try {
+    await client.connect('Last out'); await client.leaveLobby();
+    assert.ok(lost); assert.equal(client.getSnapshot().previousRoom, null); assert.equal(client.getSnapshot().resumable, false);
+  } finally { client.dispose(); }
+});
+
+
+test('Jim uses his saved session after explicit exit and reload to recover hosting and stop everyone’s countdown', async context => {
+  const api = createApi(new MemoryRoomStore());
+  context.mock.method(globalThis, 'fetch', (input: string, init?: RequestInit) => api(new Request(input, init)));
+  for (const enrolled of [false, true]) {
+    const saved = new Map<string, string>();
+    const storage = { getItem: (key: string) => saved.get(key) || null, setItem: (key: string, value: string) => { saved.set(key, value); }, removeItem: (key: string) => { saved.delete(key); } };
+    const jim = new RoomClient({ serverUrl: 'http://test.local', storage }); const tom = new RoomClient({ serverUrl: 'http://test.local' });
+    let returning: RoomClient | undefined;
+    try {
+      await jim.connect('Jim'); const original = jim.getSnapshot().room!; await tom.connect('Tom', original.code);
+      if (enrolled) await jim.command({ type: 'join-team', team: 'red' });
+      await jim.leaveLobby(); jim.dispose(); await tom.refresh(); assert.ok(tom.getSnapshot().room!.presence!.hostRecovery);
+      returning = new RoomClient({ serverUrl: 'http://test.local', storage }); await returning.resume(); await returning.rejoin();
+      const restored = returning.getSnapshot().room!;
+      assert.equal(restored.youId, original.youId); assert.equal(restored.hostId, original.youId);
+      assert.equal(restored.presence!.hostRecovery, null); assert.equal(restored.hostDeparture, null);
+      await tom.refresh(); assert.equal(tom.getSnapshot().room!.presence!.hostRecovery, null);
+      await returning.command({ type: 'set-format', bestOf: 5 }); assert.equal(returning.getSnapshot().room!.bestOf, 5);
+    } finally { jim.dispose(); tom.dispose(); returning?.dispose(); }
+  }
+});
+
+
+test('retrying a lost host-rejoin response restores the same saved host session', async context => {
+  const api = createApi(new MemoryRoomStore()); let loseJoin = false;
+  context.mock.method(globalThis, 'fetch', async (input: string, init?: RequestInit) => {
+    const result = await api(new Request(input, init));
+    if (loseJoin && input.endsWith('/join')) { loseJoin = false; throw new TypeError('Lost host rejoin reply'); }
+    return result;
+  });
+  const jim = new RoomClient({ serverUrl: 'http://test.local' }); const tom = new RoomClient({ serverUrl: 'http://test.local' });
+  try {
+    await jim.connect('Jim'); const original = jim.getSnapshot().room!; await tom.connect('Tom', original.code);
+    await jim.leaveLobby(); loseJoin = true; await jim.rejoin(); assert.equal(jim.getSnapshot().room, null);
+    await jim.rejoin(); const returned = jim.getSnapshot().room!;
+    assert.equal(returned.youId, original.youId); assert.equal(returned.hostId, original.hostId); assert.equal(returned.presence!.hostRecovery, null);
+  } finally { jim.dispose(); tom.dispose(); }
 });

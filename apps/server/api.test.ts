@@ -472,3 +472,94 @@ test('explicit Leave lobby releases a locked pre-game seat but keeps active-roun
   const active = await timedFixture();
   assert.deepEqual(await (await active.api(request('/api/rooms/TMR234/leave', 'POST', { releaseSeat: true }, active.tokens[0]))).json(), { seatReserved: true });
 });
+
+
+test('the last explicit lobby exit closes public and private rooms immediately and rejects old invites', async () => {
+  for (const visibility of ['public', 'private']) {
+    const store = new MemoryRoomStore(); const api = createApi(store);
+    const { credentials: host } = await (await api(request('/api/rooms', 'POST', { name: 'Last player', visibility }))).json();
+    assert.deepEqual(await (await api(request(`/api/rooms/${host.code}/status`))).json(), { open: true });
+    const exit = await api(request(`/api/rooms/${host.code}/leave`, 'POST', { releaseSeat: true }, host.token));
+    assert.equal(exit.status, 200); assert.deepEqual(await exit.json(), { seatReserved: false, roomClosed: true });
+    const closed = (await store.get(host.code))!;
+    assert.equal(closed.endReason, 'empty'); assert.ok(closed.endedAt != null); assert.equal(closed.players.length, 0);
+    assert.equal(closed.stageDeadlineAt, null); assert.equal(closed.hostDeparture, null);
+    assert.deepEqual((await (await api(request('/api/rooms'))).json()).rooms, []);
+    for (const req of [request(`/api/rooms/${host.code}/status`), request(`/api/rooms/${host.code}`, 'GET', undefined, host.token), request(`/api/rooms/${host.code}/join`, 'POST', { name: 'Returning' })]) {
+      const rejected = await api(req); assert.equal(rejected.status, 410); assert.match((await rejected.json()).error, /last player exited/);
+    }
+  }
+});
+
+test('a lobby stays open for remaining players and closes on the final explicit exit', async () => {
+  const store = new MemoryRoomStore(); const api = createApi(store);
+  const host = (await (await api(request('/api/rooms', 'POST', { name: 'Host' }))).json()).credentials as Session;
+  const guest = (await (await api(request(`/api/rooms/${host.code}/join`, 'POST', { name: 'Guest' }))).json()).credentials as Session;
+  assert.deepEqual(await (await api(request(`/api/rooms/${host.code}/leave`, 'POST', { releaseSeat: true }, host.token))).json(), { seatReserved: false });
+  const presenceBefore = await store.getPresence(host.code);
+  assert.deepEqual(await (await api(request(`/api/rooms/${host.code}/status`))).json(), { open: true });
+  assert.deepEqual(await store.getPresence(host.code), presenceBefore); // Main-menu checks never reconnect a departed player.
+  assert.deepEqual(await (await api(request(`/api/rooms/${host.code}/leave`, 'POST', { releaseSeat: true }, guest.token))).json(), { seatReserved: false, roomClosed: true });
+});
+
+test('a join racing the final exit wins its seat without an active room being closed', async () => {
+  class RacingStore extends MemoryRoomStore {
+    join: (() => Promise<void>) | undefined;
+    override async save(room: Parameters<MemoryRoomStore['save']>[0], revision: number, guard?: Parameters<MemoryRoomStore['save']>[2]) {
+      if (room.endReason === 'empty' && this.join) { const run = this.join; this.join = undefined; await run(); }
+      return super.save(room, revision, guard);
+    }
+  }
+  const store = new RacingStore(); const api = createApi(store);
+  const host = (await (await api(request('/api/rooms', 'POST', { name: 'Exiting' }))).json()).credentials as Session;
+  store.join = async () => { assert.equal((await api(request(`/api/rooms/${host.code}/join`, 'POST', { name: 'Just arrived' }))).status, 201); };
+  assert.deepEqual(await (await api(request(`/api/rooms/${host.code}/leave`, 'POST', { releaseSeat: true }, host.token))).json(), { seatReserved: false });
+  const room = (await store.get(host.code))!;
+  assert.equal(room.endedAt, null); assert.equal(room.players[0].name, 'Just arrived');
+});
+
+test('SQLite keeps an explicitly closed empty room closed after restart', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'field-office-final-exit-')); const filename = join(directory, 'rooms.sqlite');
+  let store = new SqliteRoomStore(filename, resolve('drizzle'));
+  try {
+    let api = createApi(store);
+    const host = (await (await api(request('/api/rooms', 'POST', { name: 'Final host' }))).json()).credentials as Session;
+    await api(request(`/api/rooms/${host.code}/leave`, 'POST', { releaseSeat: true }, host.token));
+    store.close(); store = new SqliteRoomStore(filename, resolve('drizzle')); api = createApi(store);
+    assert.equal((await store.get(host.code))!.endReason, 'empty');
+    assert.equal((await api(request(`/api/rooms/${host.code}/join`, 'POST', { name: 'Final host' }))).status, 410);
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+
+test('public discovery hides unattended reserved rooms and lists them again when a player returns', async () => {
+  for (const store of [new MemoryRoomStore(), new SqliteRoomStore(':memory:', resolve('drizzle'))]) {
+    let now = 1_000_000; const api = createApi(store, { now: () => now });
+    try {
+      const hosted = await (await api(request('/api/rooms', 'POST', { name: 'Live host', visibility: 'public' }))).json();
+      const host = hosted.credentials as Session; const code = host.code;
+      assert.equal((await api(request(`/api/rooms/${code}/commands`, 'POST', { commandId: 'reserve-live-host', expectedRevision: hosted.room.revision, command: { type: 'join-team', team: 'red' } }, host.token))).status, 200);
+      const list = async () => (await (await api(request('/api/rooms'))).json()).rooms;
+      assert.equal((await list()).length, 1);
+      await api(request(`/api/rooms/${code}/presence`, 'POST', { connected: false }, host.token));
+      assert.deepEqual(await list(), []); const away = (await store.get(code))!;
+      assert.equal(away.endedAt, null); assert.equal(away.players.length, 1); assert.equal(away.players[0].team, 'red');
+      assert.equal((await api(request(`/api/rooms/${code}`, 'GET', undefined, host.token))).status, 200);
+      assert.equal((await list()).length, 1);
+      now += 15000; assert.deepEqual(await list(), []); // A silent tab close has no explicit disconnect callback.
+      assert.equal((await store.get(code))!.endedAt, null);
+      assert.equal((await api(request(`/api/rooms/${code}`, 'GET', undefined, host.token))).status, 200);
+      assert.equal((await list()).length, 1);
+    } finally { if (store instanceof SqliteRoomStore) store.close(); }
+  }
+});
+
+test('a public room remains discoverable while other admitted players are connected after the host leaves', async () => {
+  const api = createApi(new MemoryRoomStore());
+  const host = (await (await api(request('/api/rooms', 'POST', { name: 'Host', visibility: 'public' }))).json()).credentials as Session;
+  const guest = (await (await api(request(`/api/rooms/${host.code}/join`, 'POST', { name: 'Still here' }))).json()).credentials as Session;
+  await api(request(`/api/rooms/${host.code}/leave`, 'POST', { releaseSeat: true }, host.token));
+  assert.equal((await (await api(request('/api/rooms'))).json()).rooms[0].code, host.code);
+  await api(request(`/api/rooms/${host.code}/leave`, 'POST', { releaseSeat: true }, guest.token));
+  assert.deepEqual((await (await api(request('/api/rooms'))).json()).rooms, []);
+});

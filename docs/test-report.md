@@ -169,3 +169,30 @@ In browser room `LGKX3L`, Exit Host explicitly exited. Both remaining sessions s
 ### Validation
 
 All 109 automated tests pass in the isolated local-server source, which includes the committed branding and discovery baseline plus these lobby changes. Tests cover cleanup and reconnect races, SQLite heartbeat guards, role-independent seat reservation, authenticated and deduplicated team deselection, the exact host countdown boundary, explicit departure voting, sole-player fallback, host reconnect and stale heartbeats after exit. TypeScript and the production web/server build pass. Pending native-hosting and LAN edits from the other chat remain in the shared workspace and are excluded from this local-server snapshot. No physical native-device or hosted-service deployment was performed for this change.
+
+
+## Final explicit lobby exit
+
+November 27, 2026. The last explicit Exit lobby closes the room immediately when no players or waiting requests remain. The server persists the closure with an empty-room reason; public discovery removes it and old codes, invites and sessions cannot reopen it. The departing client clears its saved credentials and Rejoin room card. Earlier leavers check room status from the main menu every five seconds and discard stale cards without sending a player heartbeat. Back to menu retains its existing reservation/rejoin behavior.
+
+All 121 shared-source tests pass. New checks cover public/private final exits, remaining-player protection, a join racing closure, SQLite restart persistence, cleared saved sessions after reload, earlier leavers’ cards and a lost final-exit response. TypeScript and the production web/server build pass.
+
+Live browser room `3WRJUB` verified the two-player sequence: the first explicit exit kept a rejoin card while a player remained; the final exit removed that player’s card immediately and the earlier player’s card disappeared on its next status check. Reloading kept the card absent. A fresh attempt through the old code/invite showed “This room closed after the last player exited.”
+
+
+## Host rejoin cancels recovery
+
+November 27, 2026. Explicit host exit previously removed the original player identity. Rejoining created a fresh identity, leaving the countdown tied to the departed identity. The server now retains a private host-return session until a replacement is chosen. A rejoin authenticated by that saved session restores the original host identity and clears the countdown, pending votes and departure notice for all participants. Display name alone does not grant hosting. Returning after a replacement has been elected stays a regular join. A fixed pre-round team and role are restored with the host; pre-match explicit exit still frees the team choice. The saved session stays usable if a rejoin response is lost. The private recovery session is omitted from all room views and cleared on recovery, replacement or final room closure.
+
+All 127 automated tests and the production build pass. Tests cover saved-session rejoin after reload, voting cancellation, pre-round team/role restoration, name impersonation protection, return after replacement, and retry after a lost rejoin response. Browser room `LWRSFA` reproduced Jim exiting, Tom seeing the 60-second countdown, Jim reloading the main menu and using Rejoin, Jim regaining host controls, and the countdown disappearing from both sessions.
+
+
+## Public rooms reflect connection and closure
+
+November 28, 2026. The public directory previously advertised an older room containing a disconnected reserved seat, which looked like the newly closed room because both used the same host name. Public summaries now require at least one connected admitted player. Explicit disconnect hides an unattended room at once; a missing heartbeat hides it after the existing 15-second online window. Saved seats still rejoin during the inactivity grace period and the room reappears when a player returns. Final explicit exit remains permanent room closure. The list refreshes every two seconds and on foreground/focus.
+
+All 131 automated tests and the production web/server build pass. Added checks cover Memory/SQLite public visibility across disconnect, silent heartbeat expiry and reconnect, discovery while another player remains connected. Browser room `665U3Z` appeared in a separate observer’s list, disappeared when its sole enrolled player returned to the menu, reappeared on saved rejoin, and disappeared after final Exit lobby. All list changes happened automatically without clicking Refresh. Reserved rejoin remained available while disconnected and was removed after final closure.
+
+The automatic public-room refresh interval was subsequently changed to 10 seconds at the user’s request. Immediate foreground/focus and manual refresh remain available.
+
+Commit validation: all 124 tests and the production build passed in an isolated source snapshot containing these room fixes. The shared-source counts above also include pending LAN/native work, which remains outside this commit.

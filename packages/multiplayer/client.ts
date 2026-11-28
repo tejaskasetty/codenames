@@ -75,11 +75,11 @@ export class RoomClient {
     try { const url = new URL(trimmed); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error(); this.update({ serverUrl: url.origin }); }
     catch { throw new Error('Enter the room server’s http:// or https:// address.'); }
   };
-  private async request(path: string, init: RequestInit = {}) {
-    if (!this.state.serverUrl && !this.allowRelative) throw new Error('Enter the room server address first.');
+  private async request(path: string, init: RequestInit = {}, serverUrl = this.state.serverUrl) {
+    if (!serverUrl && !this.allowRelative) throw new Error('Enter the room server address first.');
     const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), 10000);
     try {
-      const response = await fetch(this.state.serverUrl + path, { ...init, signal: controller.signal, cache: 'no-store', headers: { 'content-type': 'application/json', ...init.headers } });
+      const response = await fetch(serverUrl + path, { ...init, signal: controller.signal, cache: 'no-store', headers: { 'content-type': 'application/json', ...init.headers } });
       const contentType = response.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) throw new Error('The room service did not respond. Check the server address.');
       const data = await response.json();
@@ -157,6 +157,17 @@ export class RoomClient {
     if (saved !== this.credentials) return;
     await this.resume();
   };
+  checkPreviousRoom = async () => {
+    await this.restoring;
+    const saved = this.credentials; const generation = this.generation;
+    if (!saved || this.away || this.state.room || this.state.busy || !this.state.previousRoom) return;
+    try { await this.request(`/api/rooms/${saved.code}/status`, {}, saved.serverUrl ?? this.state.serverUrl); }
+    catch (error) {
+      if (generation === this.generation && saved === this.credentials &&
+          [404, 410].includes((error as {status?:number}).status || 0)) await this.disconnect();
+      // A temporary server/network outage keeps the saved room available to retry.
+    }
+  };
   listPublicRooms = async (): Promise<PublicRoomSummary[]> => (await this.request('/api/rooms')).rooms;
   connect = async (name: string, code?: string, visibility: RoomVisibility = 'private') => {
     await this.restoring;
@@ -172,7 +183,8 @@ export class RoomClient {
     try {
       const normalized = code?.trim().toUpperCase();
       if (code !== undefined && !/^[A-Z2-9]{6}$/.test(normalized || '')) throw new Error('Enter the six-character room code.');
-      const data = await this.request(code === undefined ? '/api/rooms' : `/api/rooms/${normalized}/join`, { method: 'POST', body: JSON.stringify(code === undefined ? { name, visibility } : { name }) });
+      const returnSession = saved && saved.code === normalized && saved.serverUrl === this.state.serverUrl && saved.name?.toLocaleLowerCase() === name.trim().toLocaleLowerCase();
+      const data = await this.request(code === undefined ? '/api/rooms' : `/api/rooms/${normalized}/join`, { method: 'POST', ...(returnSession ? { headers: { authorization: `Bearer ${saved.token}` } } : {}), body: JSON.stringify(code === undefined ? { name, visibility } : { name }) });
       if (generation !== this.generation) return;
       const member = [...data.room.players, ...(data.room.queue || [])].find((p: { id: string }) => p.id === data.room.youId);
       this.credentials = { ...data.credentials, name: member?.name || name.trim(), serverUrl: this.state.serverUrl, released: false, atMenu: false };
@@ -230,6 +242,7 @@ export class RoomClient {
           if ((error as { status?: number }).status !== undefined) throw error;
           result = await sendLeave();
         }
+        if (result.roomClosed) { if (generation === this.generation) await this.disconnect(); return; }
         seatReserved = result.seatReserved;
       } catch (error) {
         // An already-removed/expired seat is safe to leave; other failures need a retry.

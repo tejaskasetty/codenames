@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { AppState, Platform, Pressable, Text, View } from 'react-native';
 import type { RoomClient } from '../../../../packages/multiplayer/client';
 import { discoverPublicRooms, type ListedRoom } from '../../../../packages/multiplayer/discovery';
 import { useLanDiscovery } from '../native/lanDiscovery';
@@ -32,8 +32,11 @@ export function PublicRooms({ client, serverUrl, enabled, canJoin, onJoin, onSer
         }
       } finally { loading = false; if (active) setBusy(false); }
     };
-    void load(); const timer = setInterval(() => { void load(true); }, 5000);
-    return () => { active = false; clearInterval(timer); };
+    void load(); const timer = setInterval(() => { void load(true); }, 10_000);
+    const foreground = () => { void load(true); };
+    const appState = AppState.addEventListener('change', state => { if (state === 'active') foreground(); });
+    if (!native) window.addEventListener('focus', foreground);
+    return () => { active = false; clearInterval(timer); appState.remove(); if (!native) window.removeEventListener('focus', foreground); };
   }, [serverUrl, enabled, native, lan.ready, lan.hosts, lan.error, lan.searching, refresh]);
 
   return <View testID="public-room-directory" style={{ gap: 16, borderWidth: 1, borderColor: t.blue, backgroundColor: t.blueWash, borderRadius: 6, padding: 18 }}>

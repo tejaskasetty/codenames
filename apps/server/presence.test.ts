@@ -126,12 +126,13 @@ test('a reconnect racing the decisive vote prevents host replacement atomically'
   assert.deepEqual((await store.get(f.code))!.hostVotes, {});
 });
 
-test('all-player inactivity ends and hides the room without client polling, and reconnection cannot revive it', async () => {
+test('all-player inactivity hides the room immediately, then ends it without client polling or revival', async () => {
   const f = await fixture(undefined, true);
   for (const session of f.sessions) await f.away(session);
   for (let step = 1; step < 5; step++) {
     f.setNow(1_000_000 + step * 60000);
-    assert.equal((await (await f.api(req('/api/rooms'))).json()).rooms.length, 1);
+    assert.equal((await (await f.api(req('/api/rooms'))).json()).rooms.length, 0);
+    assert.equal((await f.store.get(f.code))!.endedAt, null);
     assert.equal((await f.api(req(`/api/rooms/${f.code}`))).status, 401);
   }
   f.setNow(1_000_000 + ROOM_IDLE_MS); await f.api.sweepInactiveRooms();
@@ -341,4 +342,49 @@ test('a late in-flight heartbeat cannot cancel an exited host’s vacancy countd
   f.setNow(1_000_000 + HOST_RECOVERY_MS); await f.online();
   await f.vote(f.sessions[1], f.sessions[2]); await f.vote(f.sessions[3], f.sessions[2]);
   assert.equal((await f.store.get(f.code))!.hostId, f.sessions[2].playerId);
+});
+
+
+test('the exited host reclaims their original identity with their saved session and cancels the countdown', async () => {
+  const f = await fixture(); const host = f.sessions[0];
+  await f.api(req(`/api/rooms/${f.code}/leave`, 'POST', { releaseSeat: true }, host.token));
+  const waiting = await f.view(f.sessions[1]);
+  assert.ok(waiting.presence!.hostRecovery); assert.equal('hostReturnSession' in waiting, false);
+  f.setNow(f.now + 10000);
+  const response = await f.api(req(`/api/rooms/${f.code}/join`, 'POST', { name: 'Host' }, host.token));
+  assert.equal(response.status, 201); const returned = await response.json();
+  assert.equal(returned.credentials.playerId, host.playerId); assert.equal(returned.room.hostId, host.playerId);
+  assert.equal(returned.room.presence.hostRecovery, null); assert.equal(returned.room.hostDeparture, null);
+  assert.equal('hostReturnSession' in returned.room, false); assert.equal(returned.credentials.token, host.token);
+  assert.equal((await f.view(f.sessions[1])).presence!.hostRecovery, null);
+  assert.equal((await f.store.get(f.code))!.hostReturnSession, null);
+});
+
+test('an authenticated host return cancels a pending vote and restores fixed pre-round team and role', async () => {
+  const f = await fixture(); await f.send(f.sessions[0], { type: 'start-match' });
+  const original = (await f.store.get(f.code))!.players[0];
+  await f.api(req(`/api/rooms/${f.code}/leave`, 'POST', { releaseSeat: true }, f.sessions[0].token));
+  f.setNow(f.now + HOST_RECOVERY_MS); await f.online(); await f.vote(f.sessions[1], f.sessions[2]);
+  const response = await f.api(req(`/api/rooms/${f.code}/join`, 'POST', { name: 'Host' }, f.sessions[0].token));
+  assert.equal(response.status, 201); const returned = await response.json();
+  const restored = returned.room.players.find((p: {id:string}) => p.id === original.id);
+  assert.equal(returned.room.hostId, original.id); assert.equal(restored.team, original.team);
+  assert.equal(restored.role, original.role); assert.equal(restored.roundReady, original.roundReady);
+  assert.equal(returned.room.presence.hostRecovery, null); assert.deepEqual((await f.store.get(f.code))!.hostVotes, {});
+});
+
+test('a matching display name without the former host session cannot reclaim hosting', async () => {
+  const f = await fixture(); await f.api(req(`/api/rooms/${f.code}/leave`, 'POST', { releaseSeat: true }, f.sessions[0].token));
+  const response = await f.api(req(`/api/rooms/${f.code}/join`, 'POST', { name: 'Host' }, f.sessions[1].token));
+  assert.equal(response.status, 201); const stranger = await response.json();
+  assert.notEqual(stranger.credentials.playerId, f.sessions[0].playerId); assert.equal(stranger.room.hostId, f.sessions[0].playerId);
+  assert.ok(stranger.room.presence.hostRecovery); assert.equal('hostReturnSession' in stranger.room, false);
+});
+
+test('return after a replacement is elected does not take hosting back', async () => {
+  const f = await fixture(); await f.api(req(`/api/rooms/${f.code}/leave`, 'POST', { releaseSeat: true }, f.sessions[0].token));
+  f.setNow(f.now + HOST_RECOVERY_MS); await f.online();
+  await f.vote(f.sessions[1], f.sessions[2]); await f.vote(f.sessions[3], f.sessions[2]);
+  const returned = await (await f.api(req(`/api/rooms/${f.code}/join`, 'POST', { name: 'Host' }, f.sessions[0].token))).json();
+  assert.equal(returned.room.hostId, f.sessions[2].playerId); assert.notEqual(returned.credentials.playerId, f.sessions[0].playerId);
 });

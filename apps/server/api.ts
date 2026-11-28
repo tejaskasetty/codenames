@@ -1,5 +1,5 @@
 import { applyRoomCommand, cleanName, expireRoomStage, joinRoom, leaveRoom, newRoom, projectRoom, validVisibility, RoomError, type RoomCommand, type RoomPlayer, type RoomState } from '../../packages/multiplayer/room';
-import { HOST_RECOVERY_MS, INACTIVE_ROOM_MESSAGE, ONLINE_WINDOW_MS, ROOM_IDLE_MS, maintainRoomPresence, roomIdleClosesAt } from '../../packages/multiplayer/presence';
+import { HOST_RECOVERY_MS, roomEndedMessage, ONLINE_WINDOW_MS, ROOM_IDLE_MS, maintainRoomPresence, roomIdleClosesAt } from '../../packages/multiplayer/presence';
 import type { RoomStore } from './store';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -28,7 +28,7 @@ async function authenticate(request: Request, room: RoomState): Promise<RoomPlay
 }
 async function load(store: RoomStore, roomCode: string, now: number) {
   const room = await store.get(roomCode);
-  if (room?.endedAt != null) throw new RoomError(INACTIVE_ROOM_MESSAGE, 410);
+  if (room?.endedAt != null) throw new RoomError(roomEndedMessage(room), 410);
   if (!room || room.expiresAt <= now) throw new RoomError('Room not found or expired. Check the code and server address.', 404);
   return room;
 }
@@ -60,7 +60,7 @@ export function createApi(store: RoomStore, options: { now?: () => number } = {}
         ...(removedIds.length ? { removedPlayers: { ids: removedIds, absentBefore: time - ONLINE_WINDOW_MS } } : {}),
       };
       if (await store.save(expired, room.revision, guard)) {
-        if (expired.endedAt != null) throw new RoomError(INACTIVE_ROOM_MESSAGE, 410);
+        if (expired.endedAt != null) throw new RoomError(roomEndedMessage(expired), 410);
         return expired;
       }
     }
@@ -91,18 +91,36 @@ export function createApi(store: RoomStore, options: { now?: () => number } = {}
         }
         throw new RoomError('Please try hosting again.', 503);
       }
-      const match = url.pathname.match(/^\/api\/rooms\/([A-Z2-9]{6})(?:\/(join|commands|leave|presence))?$/);
+      const match = url.pathname.match(/^\/api\/rooms\/([A-Z2-9]{6})(?:\/(join|commands|leave|presence|status))?$/);
       if (!match) return json({ error: 'Not found.' }, 404);
-      const roomCode = match[1]; let room = await currentRoom(roomCode, !match[2] && request.method === 'GET' || match[2] === 'commands' && request.method === 'POST' ? request : undefined);
+      const roomCode = match[1]; let room = match[2] === 'join' ? await load(store, roomCode, now()) : await currentRoom(roomCode, !match[2] && request.method === 'GET' || match[2] === 'commands' && request.method === 'POST' ? request : undefined);
+      if (match[2] === 'status' && request.method === 'GET') return json({ open: true });
       if (match[2] === 'join' && request.method === 'POST') {
         const input = await body(request); const joined = await makePlayer(input.name);
+        const bearer = request.headers.get('authorization') || '';
+        const returnTokenHash = /^Bearer [a-f0-9]{64}$/.test(bearer) ? await hash(bearer.slice(7)) : undefined;
         for (let attempt = 0; attempt < 5; attempt++) {
-          const next = joinRoom(room, joined.player); next.revision = room.revision + 1;
-          if (await store.save(next, room.revision)) {
-            await store.setPresence(roomCode, joined.player.id, now(), true);
-            return json({ credentials: { code: roomCode, token: joined.token, playerId: joined.player.id }, room: await project(next, joined.player.id) }, 201);
+          // A retry after a lost host-return response uses the same saved session.
+          const existingHost = room.players.find(p => p.id === room.hostId && p.tokenHash === returnTokenHash && p.name.toLocaleLowerCase() === joined.player.name.toLocaleLowerCase());
+          if (existingHost) {
+            room = await currentRoom(roomCode, request);
+            return json({ credentials: { code: roomCode, token: bearer.slice(7), playerId: existingHost.id }, room: await project(room, existingHost.id) });
           }
-          room = await currentRoom(roomCode);
+          const former = room.hostReturnSession;
+          const hostReturning = former && returnTokenHash === former.tokenHash && room.hostId === former.id &&
+            room.hostDeparture?.playerId === former.id && joined.player.name.toLocaleLowerCase() === former.name.toLocaleLowerCase() &&
+            (room.phase === 'lobby' || room.phase === 'roles');
+          // Let an authenticated returning host cancel recovery before election,
+          // while still enforcing the room's all-player inactivity deadline.
+          if (!hostReturning || now() >= roomIdleClosesAt(room, await store.getPresence(roomCode), now())) room = await currentRoom(roomCode);
+          const next = joinRoom(room, joined.player, returnTokenHash); next.revision = room.revision + 1;
+          if (await store.save(next, room.revision)) {
+            const hostRestored = !!room.hostReturnSession && next.hostReturnSession === null;
+            const member = [...next.players, ...next.queue].find(p => hostRestored ? p.id === room.hostId : p.tokenHash === joined.player.tokenHash)!;
+            await store.setPresence(roomCode, member.id, now(), true);
+            return json({ credentials: { code: roomCode, token: hostRestored ? bearer.slice(7) : joined.token, playerId: member.id }, room: await project(next, member.id) }, 201);
+          }
+          room = await load(store, roomCode, now());
         }
         throw new RoomError('The room changed. Please try joining again.', 409);
       }
@@ -128,7 +146,7 @@ export function createApi(store: RoomStore, options: { now?: () => number } = {}
           const leaving = leaveRoom(room, player.id, now(), releaseSeat);
           if (leaving.seatReserved) return json({ seatReserved: true });
           leaving.room.revision = room.revision + 1;
-          if (await store.save(leaving.room, room.revision)) return json({ seatReserved: false });
+          if (await store.save(leaving.room, room.revision)) return json({ seatReserved: false, ...(leaving.room.endedAt != null ? { roomClosed: true } : {}) });
         }
         throw new RoomError('The room is updating. Please try leaving again.', 409);
       }

@@ -6,6 +6,9 @@ export const ROOM_IDLE_MS = 5 * 60_000;
 export const HEARTBEAT_WRITE_MS = 5_000;
 export const INACTIVE_ROOM_MESSAGE = 'This room ended after 5 minutes with no connected players. Start a new room to play again.';
 
+export const CLOSED_ROOM_MESSAGE = 'This room closed after the last player exited. Start a new room to play again.';
+export const roomEndedMessage = (room: Pick<RoomState, 'endReason'>) => room.endReason === 'empty' ? CLOSED_ROOM_MESSAGE : INACTIVE_ROOM_MESSAGE;
+
 export interface PresenceRecord { lastSeenAt: number; connected: boolean }
 export type PresenceSnapshot = Record<string, PresenceRecord>;
 export interface HostRecoveryView {
@@ -51,18 +54,19 @@ export function maintainRoomPresence(room: RoomState, presence: PresenceSnapshot
     const ids = new Set(departed.map(p => p.id));
     const host = departed.find(p => p.id === room.hostId);
     room = { ...room, players: room.players.filter(p => !ids.has(p.id)),
+      hostReturnSession: host || room.hostReturnSession,
       hostDeparture: host ? { playerId: host.id, name: host.name, at: presence[host.id]?.lastSeenAt ?? room.presenceStartedAt!, reason: 'disconnected' } : room.hostDeparture,
       selections: Object.fromEntries(Object.entries(room.selections || {}).filter(([id]) => !ids.has(id))) };
   }
   const recovery = hostRecovery(room, presence, now);
   const votes = room.hostVotes || {};
-  if (!recovery) return Object.keys(votes).length || room.hostDeparture ? { ...room, hostVotes: {}, hostDeparture: null } : room;
+  if (!recovery) return Object.keys(votes).length || room.hostDeparture || room.hostReturnSession ? { ...room, hostVotes: {}, hostDeparture: null, hostReturnSession: null } : room;
   const validVotes = Object.fromEntries(Object.entries(votes).filter(([voter, candidate]) =>
     recovery.candidateIds.includes(voter) && recovery.candidateIds.includes(candidate)));
   if (now >= recovery.availableAt) {
     const winner = recovery.candidateIds.length === 1 ? recovery.candidateIds[0]
       : recovery.candidateIds.find(id => recovery.tallies[id] >= recovery.votesNeeded);
-    if (winner) return { ...room, hostId: winner, hostVotes: {}, hostDeparture: null, lastHostChange: { from: room.hostId, to: winner, at: now } };
+    if (winner) return { ...room, hostId: winner, hostVotes: {}, hostDeparture: null, hostReturnSession: null, lastHostChange: { from: room.hostId, to: winner, at: now } };
   }
   return Object.keys(validVotes).length !== Object.keys(votes).length ? { ...room, hostVotes: validVotes } : room;
 }
