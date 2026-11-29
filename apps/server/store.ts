@@ -1,3 +1,4 @@
+import { cloneGameData } from '../../packages/platform/clone';
 import { publicRoomSummary, type PublicRoomSummary, type RoomState } from '../../packages/multiplayer/room';
 import { HEARTBEAT_WRITE_MS, type PresenceSaveGuard, type PresenceSnapshot } from '../../packages/multiplayer/presence';
 
@@ -43,22 +44,22 @@ export class MemoryRoomStore implements RoomStore {
     return summaries.flatMap(room => room ? [room] : []).slice(0, 100);
   }
   async liveCodes(now: number) { return [...this.rooms.values()].filter(r => r.expiresAt > now && r.endedAt == null).map(r => r.code); }
-  async getPresence(code: string) { return structuredClone(this.activity.get(code) || {}); }
+  async getPresence(code: string) { return cloneGameData(this.activity.get(code) || {}); }
   async setPresence(code: string, playerId: string, now: number, connected: boolean) {
     const presence = this.activity.get(code) || {}; const previous = presence[playerId];
     if (!previous || now >= previous.lastSeenAt && (!connected || !previous.connected || now - previous.lastSeenAt >= HEARTBEAT_WRITE_MS))
       presence[playerId] = { lastSeenAt: now, connected };
     this.activity.set(code, presence);
   }
-  async get(code: string) { const room = this.rooms.get(code); return room ? structuredClone(room) : null; }
-  async insert(room: RoomState) { if (this.rooms.has(room.code)) return false; this.rooms.set(room.code, structuredClone(room)); return true; }
+  async get(code: string) { const room = this.rooms.get(code); return room ? cloneGameData(room) : null; }
+  async insert(room: RoomState) { if (this.rooms.has(room.code)) return false; this.rooms.set(room.code, cloneGameData(room)); return true; }
   async save(room: RoomState, revision: number, guard?: PresenceSaveGuard) {
     if (this.rooms.get(room.code)?.revision !== revision) return false;
     const presence = this.activity.get(room.code) || {};
     if (guard?.hostId && guard.hostAbsentBefore !== undefined && presence[guard.hostId]?.lastSeenAt > guard.hostAbsentBefore) return false;
     if (guard?.inactiveBefore !== undefined && Object.values(presence).some(p => p.lastSeenAt > guard.inactiveBefore!)) return false;
     if (guard?.removedPlayers?.ids.some(id => presence[id]?.lastSeenAt > guard.removedPlayers!.absentBefore)) return false;
-    this.rooms.set(room.code, structuredClone(room)); return true;
+    this.rooms.set(room.code, cloneGameData(room)); return true;
   }
 }
 export interface DatabaseBinding {

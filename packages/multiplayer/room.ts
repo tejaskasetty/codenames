@@ -1,3 +1,4 @@
+import { cloneGameData } from '../platform/clone';
 import { HOST_RECOVERY_MS, roomEndedMessage, hostRecovery, maintainRoomPresence, playerOnline, presenceView, roomIdleClosesAt, type PresenceSnapshot, type RoomPresenceView } from './presence';
 import { applyAction, createGame, expireStage, otherTeam, projectGame, validateSelection, type GameAction, type GameState, type GameView, type Role, type Team } from '../games/codenames/engine/game';
 
@@ -187,7 +188,7 @@ export function applyRoomCommand(room: RoomState, actorId: string, command: Room
   if (room.endedAt != null) throw new RoomError(roomEndedMessage(room), 410);
   if (['game', 'guess-selection', 'set-selection'].includes(command.type) && expireRoomStage(room, now) !== room)
     throw new RoomError('Time is up. Wait for the updated turn.', 409);
-  const next = structuredClone(room);
+  const next = cloneGameData(room);
   next.visibility = roomVisibility(next);
   next.selections ||= {};
   next.queue ||= [];

@@ -1,6 +1,8 @@
 # Phone builds and testing
 
-The Android and iOS apps use the same React Native game screens, pure rules and connected room client as web. The phone app connects to a room server; it does not run the Node room server inside the phone.
+The Android and iOS apps use the same React Native game screens, pure rules and connected room client as web. New builds default to `https://codenames-field-office-tk.nettedkelp129.chatgpt.site` for hosting and joining over the internet. Hosted play does not require Wi-Fi discovery or local-network permission. Existing installs need a rebuilt app to receive this connection flow. Connection settings can select a local server for Wi-Fi discovery and phone hosting.
+
+Android 0.1.1 (version code 2) keeps the server selected for new games and public rooms separate from a saved room's reconnect address. Upgrading from a LAN build preserves the previous room without changing the hosted default. Phone hosting is started only for an explicitly selected local connection or a local-room reconnect; hosted connections do not restore the phone's LAN server.
 
 ## Android test APK
 
@@ -15,7 +17,7 @@ The builder uses JDK 21 and an Android SDK. On this Mac those are `/opt/homebrew
 
 `FIELD_OFFICE_ANDROID_ABIS` defaults to `arm64-v8a`. Set it to a comma-separated list such as `arm64-v8a,x86_64` to include another supported architecture. The resulting filename includes the architecture list. Build scripts reuse generated projects and Gradle caches; `npm run native:generate` regenerates both platforms.
 
-Transfer the APK to your Android phone and install it through the phone’s normal package installer. Open Codenames on the same Wi-Fi as a running game service, then host or join a room. The service address is found through Bonjour/mDNS; Connection settings is a collapsed troubleshooting fallback. On Android 17+, a local server triggers the Nearby devices/Local network permission request before connecting. Denying it produces an actionable message.
+Transfer the APK to your Android phone and install it through the phone’s normal package installer. Open Codenames with an internet connection, then host or join a room on the shared hosted server. For LAN play, select the local host in Connection settings and keep devices on the same Wi-Fi. Local services are found through Bonjour/mDNS. On Android 17+, a local server triggers the Nearby devices/Local network permission request before connecting. Denying it produces an actionable message.
 
 The local `FieldOffice_API37` Pixel 7 emulator has the test APK installed. Start it with `npm run android:emulator`. This uses software graphics because the default host graphics renderer caused whole-display blinking on this Mac. It does not change the game’s polling or card animations. `FIELD_OFFICE_ANDROID_AVD` can select another existing AVD. Emulator startup success does not replace hands-on device testing.
 
@@ -56,7 +58,7 @@ npm run start:lan
 
 Keep computers and phones on the same reachable Wi-Fi/LAN. The service announces itself as `_fieldoffice._tcp`; native apps discover it and fetch its public rooms automatically. If the network blocks multicast, Connection settings accepts the printed LAN address. The Android emulator can reach the host through `http://10.0.2.2:8787`. Phone localhost refers to the phone itself.
 
-`EXPO_PUBLIC_ROOM_SERVER` may provide an optional default at build time. Each discovered room retains its server address; code joins locate the room across discovered servers. The user confirmed physical Android hosting through the computer service after connecting to Wi-Fi. The current app still requires that computer service; phone-only server hosting is the next requested feature.
+`EXPO_PUBLIC_ROOM_SERVER` may override the hosted default at build time. Each discovered room retains its server address; code joins check the configured server and discovered servers. The user confirmed physical Android hosting through the computer service after connecting to Wi-Fi. When a local connection is selected, the updated native app can also run the room server itself: choose Host game while connected to Wi-Fi. No computer, Metro or cloud backend is needed for phone hosting. Keep the hosting app open; background execution and host-device migration are not implemented.
 
 ## Native behavior
 
@@ -69,3 +71,11 @@ Keep computers and phones on the same reachable Wi-Fi/LAN. The service announces
 ## Verification
 
 Run `npm test`, `npm run typecheck`, `npm run build`, `npm run native:export` and `npm run build:android`. Record actual results in `docs/test-report.md`. JavaScript exports are compilation checks; they are not device-installable apps or evidence of a physical-phone test.
+
+## Phone-hosted LAN games
+
+The Android APK includes a native TCP listener, the canonical HTTP game API, persistent Expo SQLite rooms, Expo Crypto session security, and a bundled web client for browser guests. Its Bonjour advertisement uses the same service type and protocol as computer hosts. Public rooms appear in the native Wi-Fi directory; private rooms remain code/invite only. Browser guests use their current host's `/api/lan/rooms` directory and navigate to the room's actual host before joining. `/api/rooms` remains a local-only directory to avoid recursive discovery. The LAN directory never forwards player credentials.
+
+Host a **Public** room on a Wi-Fi-connected phone and keep Codenames open. Other phones running the updated app can find it under Public rooms. Browser players open the host's Share invite link. Browser pages cannot scan mDNS directly; the native or computer host provides their LAN directory. The server does not continue reliably when the hosting app is backgrounded, force-stopped or the phone is locked.
+
+Expo launch/build scripts generate the embedded browser assets automatically. Native dependencies require a rebuilt standalone app; Expo Go cannot run the phone server. Generated browser assets, native projects, APKs, SQLite rooms and signing keys stay untracked.

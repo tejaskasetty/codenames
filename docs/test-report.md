@@ -154,6 +154,20 @@ This checkpoint still needs a running room service on a computer. A phone can cr
 All 95 automated checks passed. TypeScript and the production web/server build passed. The renamed ARM64 Android APK built successfully, its signature verified, its application label was checked as Codenames, and it was installed over the previous emulator build. No hosted site, cloud build or app-store submission was started.
 
 
+## Phone hosting and cross-host LAN discovery — November 27, 2026
+
+- All 114 automated tests passed at the final verified build snapshot, including real TCP requests with fragmented UTF-8/chunked JSON, request limits, authenticated joins, persistent phone SQLite sessions, stale-update/presence guards, public-only cross-host directories and explicit lobby departure.
+- TypeScript, production web/server builds, local ARM64 Android release build and APK signature verification passed. No cloud build or deployment was used.
+- Installed the APK in the Android API 37 emulator. Hosted public room BVUD5Q directly on Android (`10.0.2.16:8787`). Its `/api/health` returned `x-codenames-host: device`; Android NSD registered `_fieldoffice._tcp` with the expected app/protocol TXT records and phone IP/port.
+- Restarted/reinstalled the app without clearing data: the phone listener and original room/player session returned. The invitation points to the hosting device, rather than a laptop backend.
+- A browser loaded the embedded web client directly from Android through an ADB port forward, found the public room, joined, selected Red team and locked its operative role. The native host displayed the shared roster and lock. Two additional API clients joined and selected/locked Blue roles against the same Android server. No computer game API was involved in these joins.
+- The macOS OS Bonjour browser resolved the existing computer service. Raw Node multicast browsing on this Mac did not find it, so macOS browsing/advertising use `dns-sd` through the OS daemon.
+- Physical phone-to-phone multicast discovery remains a manual acceptance check. The emulator's virtual network and ADB forwarding demonstrate transport and UI, not router multicast reachability. Test on two physical devices on the same non-isolated Wi-Fi with local-network permission enabled.
+- This version hosts while the app stays open. No background-service guarantee or server migration between devices is implemented. The shared iOS implementation is prepared but no signed iPhone binary was built.
+
+The updated test APK is `builds/android/codenames.apk` (27,559,316 bytes), SHA-256 `9f5d6507428a0186ffb764392d3a177c34ad64d6a6c96f773b0e24fd8e939b27`. Build/source metadata are beside it. Android screenshots are saved in `design/mockups/revision-8/`.
+
+
 ## Lobby presence, explicit exit and host countdown
 
 November 27, 2026. Lobby visitors without a team release their name and seat immediately through Back to menu or Exit lobby. A closed tab or broken connection gets a 15-second reconnect grace period, followed by cleanup on the five-second server sweep. Players on a team keep their seat and role while disconnected, whether or not the role was confirmed; an exclamation badge identifies the reserved seat. Exit lobby explicitly releases it before play or before a round. Rejoining remains available from the main menu. Individual name bubbles show players choosing a side, with removal controls for the host. Clicking the selected team clears the team, role and readiness.
@@ -169,6 +183,8 @@ In browser room `LGKX3L`, Exit Host explicitly exited. Both remaining sessions s
 ### Validation
 
 All 109 automated tests pass in the isolated local-server source, which includes the committed branding and discovery baseline plus these lobby changes. Tests cover cleanup and reconnect races, SQLite heartbeat guards, role-independent seat reservation, authenticated and deduplicated team deselection, the exact host countdown boundary, explicit departure voting, sole-player fallback, host reconnect and stale heartbeats after exit. TypeScript and the production web/server build pass. Pending native-hosting and LAN edits from the other chat remain in the shared workspace and are excluded from this local-server snapshot. No physical native-device or hosted-service deployment was performed for this change.
+
+The local web services on ports 8787 and 8789 were restarted with their existing databases. The directory on 8787 discovered a public fixture on 8789 via OS Bonjour, kept its private fixture hidden, and resolved both public/private room codes to the correct host. A browser selected the remote room from the directory and reached its actual host address with the room code and entered name preserved. Final APK installation and `/api/health` from Android passed after the latest integrated lobby/recovery changes.
 
 
 ## Final explicit lobby exit
@@ -189,10 +205,43 @@ All 127 automated tests and the production build pass. Tests cover saved-session
 
 ## Public rooms reflect connection and closure
 
-November 28, 2026. The public directory previously advertised an older room containing a disconnected reserved seat, which looked like the newly closed room because both used the same host name. Public summaries now require at least one connected admitted player. Explicit disconnect hides an unattended room at once; a missing heartbeat hides it after the existing 15-second online window. Saved seats still rejoin during the inactivity grace period and the room reappears when a player returns. Final explicit exit remains permanent room closure. The list refreshes every two seconds and on foreground/focus.
+November 28, 2026. The public directory previously advertised an older room containing a disconnected reserved seat, which looked like the newly closed room because both used the same host name. Public summaries now require at least one connected admitted player. Explicit disconnect hides an unattended room at once; a missing heartbeat hides it after the existing 15-second online window. Saved seats still rejoin during the inactivity grace period and the room reappears when a player returns. Final explicit exit remains permanent room closure. The list refreshes every two seconds and on foreground/focus. LAN aggregation reads local room summaries after peer discovery so a slow peer cannot return a local snapshot captured before closure.
 
-All 131 automated tests and the production web/server build pass. Added checks cover Memory/SQLite public visibility across disconnect, silent heartbeat expiry and reconnect, discovery while another player remains connected. Browser room `665U3Z` appeared in a separate observer’s list, disappeared when its sole enrolled player returned to the menu, reappeared on saved rejoin, and disappeared after final Exit lobby. All list changes happened automatically without clicking Refresh. Reserved rejoin remained available while disconnected and was removed after final closure.
+All 131 automated tests and the production web/server build pass. Added checks cover Memory/SQLite public visibility across disconnect, silent heartbeat expiry and reconnect, discovery while another player remains connected, closed local/remote LAN rooms, and closure during a slow peer response. Browser room `665U3Z` appeared in a separate observer’s list, disappeared when its sole enrolled player returned to the menu, reappeared on saved rejoin, and disappeared after final Exit lobby. All list changes happened automatically without clicking Refresh. Reserved rejoin remained available while disconnected and was removed after final closure.
 
 The automatic public-room refresh interval was subsequently changed to 10 seconds at the user’s request. Immediate foreground/focus and manual refresh remain available.
 
 Commit validation: all 124 tests and the production build passed in an isolated source snapshot containing these room fixes. The shared-source counts above also include pending LAN/native work, which remains outside this commit.
+
+
+## Latest APK and full regression — November 28, 2026
+
+The room closure, saved-host rejoin and 10-second refresh changes were committed as `e0a0339`. The local Android build includes the integrated, still-uncommitted native phone-hosting/LAN source. `npm test` passed all 131 integrated checks. Android/iOS JavaScript exports, the Android ARM64 release build, APK signature verification, and emulator installation passed. These JavaScript exports are not iOS installable artifacts.
+
+### Multiplayer browser check
+
+Five independent sessions used room `NBZAK3`. Checked host-only Best-of settings, team and role locks, soft five-second timers accepting late actions, SPARROWING rejection against SPARROW, accepted CONNECTION clues, hidden operative keys, a correct reveal, and passing with one guess banked. A fifth player joined during play, selected a team, and was approved by the host while the board remained unavailable. Admission occurred after the round ended. Before round two, Blue roles were swapped and all players locked in. The host explicitly exited/rejoined at the round boundary, regained host controls, and the recovery notice disappeared. Round two started with a fresh timer and the new arrival participating. Red won the best-of-three match 2–0; a new match returned to the lobby and the final explicit exit removed the last rejoin card.
+
+### Phone-to-browser reachability
+
+Only the Android emulator was connected through ADB. The computer LAN directory reported no phone host. The physical phone’s invitation URL was requested but was not supplied, so its Wi-Fi route and physical phone-hosted browser join remain unverified. The fresh APK contains the native TCP/SQLite/Crypto host and bundled browser client. Emulator APK installation succeeded; native phone-host UI interactions were not automated in this check.
+
+### Download artifact
+
+The verified current file is `builds/android/codenames.apk`, also available as `downloads/codenames-2026-11-28-arm64.apk` in the chat workspace and through the local server’s `/downloads/codenames-2026-11-28-arm64.apk` path. Package `com.fieldoffice.prototype`, app label Codenames, version 0.1.0, ARM64, minimum Android API 24, target API 37. File size 27,568,504 bytes. SHA-256: `02cbf67345bc29bb7a337b96b000f7a8a597f5e574871ce69cf7c332100bae81`. The HTTP download was retrieved and its checksum matched the APK. Source/build metadata are stored alongside the ignored build artifact. No hosted site, cloud build or store release was performed.
+
+
+## Hosted Android APK — November 28, 2026
+
+Rebuilt the standalone ARM64 Android APK from the integrated source, including the hosted server default and the browser directory fallback fix from Sites version 10 (`301e3ace86527224f84b12287e613d2942635819`). The local Android Release build, APK signature verification, TypeScript check, and installation over the existing emulator app passed.
+
+The Android public directory showed the same online rooms as the hosted directory: Tim’s room `GMACNX` and the temporary shared-client fixture `8RACXG`. Android joined the fixture as AndroidOnlineQA from its public-room card and displayed an invitation on `https://codenames-field-office-tk.nettedkelp129.chatgpt.site`. The Android guest explicitly exited after the check. The fixture host also exited; its status returned HTTP 410 and it was absent from the hosted directory. This verifies the installed app in the Android API 37 emulator; no physical-phone test was performed during this rebuild.
+
+The updated APK is `builds/android/codenames.apk`, also copied to the chat workspace as `downloads/codenames-hosted-android.apk` and `downloads/codenames-2026-11-28-arm64.apk`. All three copies match: 27,571,304 bytes; SHA-256 `8de83e4d48ab59b4a9ba34709bfe436979d413233d667d4b30e69ba0e82a1ae0`. Package `com.fieldoffice.prototype`, version 0.1.0, ARM64, minimum Android API 24. Build and source metadata were refreshed beside the APK. The hosted Site was not changed during this APK rebuild.
+
+
+## Android mobile-data routing fix
+
+Android 0.1.1 (version code 2) separates the selected new-game/public-directory server from saved player-session endpoints. A restored LAN session, including a delayed SecureStore read, can no longer send Host game to the phone's Wi-Fi-only server. Explicit saved-room rejoining retains its original endpoint and identity. Discovery no longer silently selects a LAN host, and native server restoration runs only while preparing a local connection or reconnect.
+
+All 144 integrated tests and TypeScript passed. New regression checks cover hosting with delayed legacy LAN storage while local requests fail, hosted public discovery without sending an old bearer token, and saved LAN-seat rejoining without changing the online default. The standalone ARM64 Android Release build and APK signature verification passed. The emulator created and saved a real LAN room in the old APK; version 0.1.1 was installed over it with Wi-Fi disabled and mobile data enabled, preserving data. The emulator later disconnected before the final post-upgrade hosting interaction completed. Device-level cellular hosting is therefore not claimed as verified, and no physical-carrier test was performed.

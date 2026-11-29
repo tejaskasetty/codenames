@@ -14,7 +14,7 @@ export function lanHostFromService(service: LanService): LanHost | null {
   const urls: string[] = [];
   for (const value of [...(service.addresses || []), service.host || '']) {
     const host = value.replace(/\.$/, '').replace(/^\[|\]$/g, '');
-    if (!host || host.includes('%') || !(/^[\da-f:.]+$/i.test(host) || host.toLowerCase().endsWith('.local'))) continue;
+    if (!host || host === '::1' || host.startsWith('127.') || /^fe[89ab][\da-f]:/i.test(host) || host.includes('%') || !(/^[\da-f:.]+$/i.test(host) || host.toLowerCase().endsWith('.local'))) continue;
     try {
       const url = new URL(`http://${host.includes(':') ? `[${host}]` : host}:${service.port}`);
       if (!url.username && !url.password && isLocalRoomServer(url.origin) && !urls.includes(url.origin)) urls.push(url.origin);
@@ -26,6 +26,7 @@ export function lanHostFromService(service: LanService): LanHost | null {
 async function publicRequest(url: string, fetcher: typeof fetch, readBody = false, timeoutMs = 2500) {
   const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try { const response = await fetcher(url, { signal: controller.signal, cache: 'no-store', redirect: 'error' });
+    if (response.url && new URL(response.url).origin !== new URL(url).origin) throw new Error('Unexpected discovery redirect.');
     const data = readBody && response.ok ? await response.json() : null;
     return { ok: response.ok, status: response.status, data };
   }
@@ -52,6 +53,17 @@ export async function discoverPublicRooms(hosts: readonly LanHost[], configured:
   const available = results.filter((result): result is NonNullable<typeof result> => result !== null);
   const rooms = [...new Map(available.flatMap(result => result.rooms).map(room => [`${room.serverUrl}/${room.code}`, room])).values()];
   return { rooms, servers: [...new Set(available.map(result => result.serverUrl))] };
+}
+
+/** Web uses its current server when a LAN directory is unavailable on the hosted Worker. */
+export async function discoverWebRooms(origin: string, fetcher: typeof fetch = fetch): Promise<{ rooms: ListedRoom[]; servers: string[] }> {
+  const server = new URL(origin).origin;
+  const response = await fetcher(`${server}/api/lan/rooms`, { cache: 'no-store', redirect: 'error' });
+  // Browser Response.url is absolute; keep the fallback request and its origin
+  // check absolute too, rather than silently dropping a valid room directory.
+  if (response.status === 404) return discoverPublicRooms([], server, fetcher);
+  if (!response.ok) throw new Error('Games could not be loaded.');
+  return await response.json();
 }
 
 /** A known room returns 401 without credentials. Locate it without creating seats or sharing tokens. */

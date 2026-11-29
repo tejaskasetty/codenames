@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 dist/
 .expo/
 .sites-runtime/
@@ -19,3 +19,6 @@ dist/
 *.p12
 *.mobileprovision
 credentials.json
+
+# Generated browser resources bundled in native phone hosts
+/apps/client/src/native/generated/

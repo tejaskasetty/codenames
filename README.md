@@ -51,7 +51,7 @@ This starts the room service on port 8787 and the Vite UI with an API proxy. Ope
 
 ## Hosted play
 
-The cloud build uses the same room API and rules with a managed D1 database. A shared code connects independent devices opening the same hosted site. Development is currently local/LAN only. The previously hosted copy has been restricted to owner-only access; full unpublishing has not been confirmed. Publish or use a hosted build service only after an explicit user request. Local Wi-Fi play does not depend on cloud access.
+The existing Site is hosted at `https://codenames-field-office-tk.nettedkelp129.chatgpt.site` under the user's November 28, 2026 hosting request. The cloud build uses the same room API and rules with a managed D1 database. Web and native clients on that server share room codes and public rooms. The Site allows anonymous connections so native apps can use it without ChatGPT sign-in; player session tokens still authorize room actions. Local Wi-Fi play remains available through Connection settings. Future publication and audience changes still require an explicit request.
 
 `.openai/hosting.json` identifies the existing Site and the `DB` D1 binding. `npm run build` produces `dist/client/` and an ESM Worker at `dist/server/index.js`, with the client assets embedded. Database schema changes are authored in `db/schema.ts` and generated with `npm run db:generate`; commit the `drizzle/` SQL and metadata. The hosting pipeline applies those migrations. A static-only host cannot serve this multiplayer API.
 
@@ -63,7 +63,7 @@ npm run ios
 npm run android
 ```
 
-Native Codenames apps discover running game services on the same Wi-Fi and show public rooms from those hosts automatically. A computer must currently be running `npm run start:lan`; hosting the server inside the phone is not implemented yet. `EXPO_PUBLIC_ROOM_SERVER` can provide an optional default, and collapsed Connection settings provides a manual fallback. The app shares the rules, connected client, UI, themes and vector artwork with web. Native sessions use encrypted storage and reconnect after app relaunch. Android test APK generation and the generated iPhone project are documented in [docs/mobile-builds.md](docs/mobile-builds.md). Physical-phone testing and Apple signing remain separate from JavaScript export checks.
+New native builds default to the hosted Site, so hosting, joining by code and public rooms work across internet connections. `EXPO_PUBLIC_ROOM_SERVER` can override that default at build time. Connection settings accepts another hosted or LAN address; local connections retain Wi-Fi discovery and phone hosting. The app shares the rules, connected client, UI, themes and vector artwork with web. Native sessions use encrypted storage and reconnect after app relaunch. Already installed apps need an updated build to receive the new default and connection flow. Android test APK generation and the generated iPhone project are documented in [docs/mobile-builds.md](docs/mobile-builds.md). Physical-phone testing and Apple signing remain separate from JavaScript export checks.
 
 Build an installable Android test client with `npm run build:android`. Generate both native projects with `npm run native:generate`. Full Xcode is required to compile the generated iPhone project.
 

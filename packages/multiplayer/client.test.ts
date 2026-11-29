@@ -3,6 +3,71 @@ import { test } from 'node:test';
 import { RoomClient, type StorageLike } from './client';
 import { createApi } from '../../apps/server/api';
 import { MemoryRoomStore } from '../../apps/server/store';
+import { isLocalRoomServer } from '../platform/network';
+
+test('a delayed saved LAN session cannot redirect new hosting or public discovery away from the online server', async context => {
+  const online = 'https://field-office.example'; const lan = 'http://192.168.1.3:8787';
+  const api = createApi(new MemoryRoomStore());
+  const requests: { url: string; authorization: string | null }[] = [];
+  context.mock.method(globalThis, 'fetch', (input: string, init?: RequestInit) => {
+    const request = new Request(input, init);
+    requests.push({ url: request.url, authorization: request.headers.get('authorization') });
+    if (request.url.startsWith(lan)) throw new Error('No Wi-Fi connection');
+    return api(request);
+  });
+  const legacy = JSON.stringify({ code: 'ABC234', playerId: 'old-lan-player', token: 'a'.repeat(64), name: 'Old LAN host', serverUrl: lan, released: true, atMenu: true });
+  let restore!: (value: string) => void;
+  const storage: StorageLike = { getItem: () => new Promise<string>(resolve => { restore = resolve; }), setItem: async () => {}, removeItem: async () => {} };
+  const client = new RoomClient({ storage, serverUrl: online, allowRelative: false, prepareServer: async server => {
+    if (isLocalRoomServer(server)) throw new Error('Connect this phone to Wi-Fi to host a LAN game.');
+  } });
+  try {
+    client.setServerUrl(online);
+    const hosting = client.connect('Mobile data host', undefined, 'public');
+    restore(legacy); await hosting;
+    assert.equal(client.getEntryServerUrl(), online);
+    assert.equal(client.getSnapshot().serverUrl, online);
+    assert.equal(client.getSnapshot().room?.players[0].name, 'Mobile data host');
+    assert.equal(client.getSnapshot().error, '');
+    assert.deepEqual((await client.listPublicRooms()).map(room => room.code), [client.getSnapshot().room!.code]);
+    assert(requests.every(request => request.url.startsWith(online) && request.authorization === null));
+  } finally { client.dispose(); }
+});
+
+test('saved LAN seats still rejoin their original server while new games keep the online default', async context => {
+  const online = 'https://field-office.example'; const lan = 'http://192.168.1.3:8787';
+  const apis = new Map([[online, createApi(new MemoryRoomStore())], [lan, createApi(new MemoryRoomStore())]]);
+  context.mock.method(globalThis, 'fetch', (input: string, init?: RequestInit) => {
+    const request = new Request(input, init); return apis.get(new URL(request.url).origin)!(request);
+  });
+  let saved: string | null = null;
+  const storage: StorageLike = { getItem: async () => saved, setItem: async (_key, value) => { saved = value; }, removeItem: async () => { saved = null; } };
+  const old = new RoomClient({ storage, serverUrl: lan });
+  const friend = new RoomClient({ serverUrl: lan });
+  let updated: RoomClient | undefined;
+  const prepared: string[] = [];
+  try {
+    await old.connect('Returning LAN player'); const original = old.getSnapshot().room!;
+    await friend.connect('LAN friend', original.code);
+    await old.command({ type: 'set-team', team: 'red' });
+    await old.leave(); old.dispose();
+    updated = new RoomClient({ storage, serverUrl: online, allowRelative: false, prepareServer: async server => { prepared.push(server); } });
+    await updated.resume();
+    assert.equal(updated.getEntryServerUrl(), online);
+    assert.deepEqual(await updated.listPublicRooms(), []);
+    assert.deepEqual(prepared, []);
+    await updated.rejoin();
+    assert.equal(updated.getSnapshot().room!.youId, original.youId);
+    assert.equal(updated.getSnapshot().serverUrl, lan);
+    assert.equal(updated.getEntryServerUrl(), online);
+    assert.deepEqual(prepared, [lan]);
+    await updated.leaveLobby();
+    await updated.connect('Online host', undefined, 'public');
+    assert.equal(updated.getSnapshot().serverUrl, online);
+    assert.equal(updated.getSnapshot().room!.players[0].name, 'Online host');
+    assert.deepEqual(prepared, [lan, online]);
+  } finally { old.dispose(); friend.dispose(); updated?.dispose(); }
+});
 
 test('countdowns use the server clock and keep synchronizing on unchanged revisions', async context => {
   let serverNow = 1000000;

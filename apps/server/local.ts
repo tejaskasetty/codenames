@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import { networkInterfaces } from 'node:os';
 import { announceLanHost } from './lan-announcement';
+import { browseLanHosts } from './lan-browser';
+import { withLanDirectory } from './lan-directory';
 import { createApi } from './api';
 import { SqliteRoomStore } from './sqlite-store';
 
@@ -11,6 +13,9 @@ const store = new SqliteRoomStore(process.env.FIELD_OFFICE_DB || resolve(root, '
 const api = createApi(store);
 const port = Number(process.env.FIELD_OFFICE_PORT || 8787);
 const clientRoot = resolve(root, 'dist/client');
+const browser = browseLanHosts();
+const selfUrls = () => [`http://localhost:${port}`, ...Object.values(networkInterfaces()).flatMap(addresses => (addresses || []).filter(a => a.family === 'IPv4').map(a => `http://${a.address}:${port}`))];
+const handle = withLanDirectory(api, browser.hosts, selfUrls);
 const contentTypes: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2' };
 
 const server = createServer(async (req, res) => {
@@ -27,7 +32,7 @@ const server = createServer(async (req, res) => {
       for (const [name, value] of Object.entries(req.headers)) if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
       const request = new Request(`http://localhost${req.url}`, { method: req.method, headers,
         ...(req.method !== 'GET' && req.method !== 'HEAD' ? { body: Buffer.concat(chunks) } : {}) });
-      const response = await api(request);
+      const response = await handle(request);
       res.writeHead(response.status, Object.fromEntries(response.headers)); res.end(Buffer.from(await response.arrayBuffer())); return;
     }
     const filename = resolve(clientRoot, `.${decodeURIComponent(pathname === '/' ? '/index.html' : pathname)}`);
@@ -56,4 +61,4 @@ const sweepRooms = async () => {
 void sweepRooms();
 const activityTimer = setInterval(() => { void sweepRooms(); }, 5000);
 activityTimer.unref();
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, async () => { clearInterval(activityTimer); await announcement?.stop(); server.close(() => { store.close(); process.exit(0); }); });
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, async () => { clearInterval(activityTimer); browser.stop(); await announcement?.stop(); server.close(() => { store.close(); process.exit(0); }); });

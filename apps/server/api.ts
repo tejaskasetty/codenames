@@ -3,10 +3,19 @@ import { HOST_RECOVERY_MS, roomEndedMessage, ONLINE_WINDOW_MS, ROOM_IDLE_MS, mai
 import type { RoomStore } from './store';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export interface RoomSecurity {
+  randomBytes(length: number): Uint8Array;
+  randomUUID(): string;
+  sha256(value: string): Promise<string>;
+}
+const webSecurity: RoomSecurity = {
+  randomBytes: length => crypto.getRandomValues(new Uint8Array(length)),
+  randomUUID: () => crypto.randomUUID(),
+  sha256: async input => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input)))].map(n => n.toString(16).padStart(2, '0')).join(''),
+};
 export const secureRandom = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
-function code() { return [...crypto.getRandomValues(new Uint8Array(6))].map(n => CODE_ALPHABET[n % CODE_ALPHABET.length]).join(''); }
-function token() { return [...crypto.getRandomValues(new Uint8Array(32))].map(n => n.toString(16).padStart(2, '0')).join(''); }
-async function hash(input: string) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input)))].map(n => n.toString(16).padStart(2, '0')).join(''); }
+function code(security: RoomSecurity) { return [...security.randomBytes(6)].map(n => CODE_ALPHABET[n % CODE_ALPHABET.length]).join(''); }
+function token(security: RoomSecurity) { return [...security.randomBytes(32)].map(n => n.toString(16).padStart(2, '0')).join(''); }
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
 async function body(request: Request): Promise<Record<string, unknown>> {
   if (Number(request.headers.get('content-length') || 0) > 8192) throw new RoomError('Request is too large.', 413);
@@ -14,14 +23,14 @@ async function body(request: Request): Promise<Record<string, unknown>> {
   try { const value = JSON.parse(text); if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(); return value; }
   catch { throw new RoomError('Send a valid JSON request.'); }
 }
-async function makePlayer(name: unknown): Promise<{ player: RoomPlayer; token: string }> {
-  const secret = token();
-  return { token: secret, player: { id: crypto.randomUUID(), name: cleanName(name), team: null, role: 'operative', teamLocked: false, roundReady: false, tokenHash: await hash(secret) } };
+async function makePlayer(name: unknown, security: RoomSecurity): Promise<{ player: RoomPlayer; token: string }> {
+  const secret = token(security);
+  return { token: secret, player: { id: security.randomUUID(), name: cleanName(name), team: null, role: 'operative', teamLocked: false, roundReady: false, tokenHash: await security.sha256(secret) } };
 }
-async function authenticate(request: Request, room: RoomState): Promise<RoomPlayer> {
+async function authenticate(request: Request, room: RoomState, security: RoomSecurity): Promise<RoomPlayer> {
   const bearer = request.headers.get('authorization') || '';
   if (!/^Bearer [a-f0-9]{64}$/.test(bearer)) throw new RoomError('Rejoin this room with your player session.', 401);
-  const digest = await hash(bearer.slice(7));
+  const digest = await security.sha256(bearer.slice(7));
   const player = [...room.players, ...(room.queue || [])].find(p => p.tokenHash === digest);
   if (!player) throw new RoomError('This player session is invalid or was removed.', 401);
   return player;
@@ -34,8 +43,10 @@ async function load(store: RoomStore, roomCode: string, now: number) {
 }
 
 /** Same request handler powers the LAN server and the hosted Worker. */
-export function createApi(store: RoomStore, options: { now?: () => number } = {}) {
+export function createApi(store: RoomStore, options: { now?: () => number; security?: RoomSecurity } = {}) {
   const now = options.now || Date.now;
+  const security = options.security || webSecurity;
+  const random = () => { const bytes = security.randomBytes(4); return new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0) / 4294967296; };
   const project = async (room: RoomState, playerId: string) => projectRoom(room, playerId, now(), await store.getPresence(room.code));
   async function currentRoom(roomCode: string, returning?: Request): Promise<RoomState> {
     for (let attempt = 0; attempt < 8; attempt++) {
@@ -45,7 +56,7 @@ export function createApi(store: RoomStore, options: { now?: () => number } = {}
       // Authenticate a reconnect before pruning/electing, but never revive a room
       // whose all-player inactivity deadline has already passed.
       if (returning && attempt === 0 && time < roomIdleClosesAt(room, presence, time)) {
-        const player = await authenticate(returning, room);
+        const player = await authenticate(returning, room, security);
         await store.setPresence(roomCode, player.id, time, true);
         presence = await store.getPresence(roomCode);
       }
@@ -81,9 +92,9 @@ export function createApi(store: RoomStore, options: { now?: () => number } = {}
         const input = await body(request);
         if (input.visibility !== undefined && !validVisibility(input.visibility)) throw new RoomError('Choose a public or private room.');
         const visibility = input.visibility === 'public' ? 'public' : 'private';
-        const joined = await makePlayer(input.name);
+        const joined = await makePlayer(input.name, security);
         for (let attempt = 0; attempt < 8; attempt++) {
-          const room = newRoom(code(), joined.player, now(), visibility);
+          const room = newRoom(code(security), joined.player, now(), visibility);
           if (await store.insert(room)) {
             await store.setPresence(room.code, joined.player.id, now(), true);
             return json({ credentials: { code: room.code, token: joined.token, playerId: joined.player.id }, room: await project(room, joined.player.id) }, 201);
@@ -96,9 +107,9 @@ export function createApi(store: RoomStore, options: { now?: () => number } = {}
       const roomCode = match[1]; let room = match[2] === 'join' ? await load(store, roomCode, now()) : await currentRoom(roomCode, !match[2] && request.method === 'GET' || match[2] === 'commands' && request.method === 'POST' ? request : undefined);
       if (match[2] === 'status' && request.method === 'GET') return json({ open: true });
       if (match[2] === 'join' && request.method === 'POST') {
-        const input = await body(request); const joined = await makePlayer(input.name);
+        const input = await body(request); const joined = await makePlayer(input.name, security);
         const bearer = request.headers.get('authorization') || '';
-        const returnTokenHash = /^Bearer [a-f0-9]{64}$/.test(bearer) ? await hash(bearer.slice(7)) : undefined;
+        const returnTokenHash = /^Bearer [a-f0-9]{64}$/.test(bearer) ? await security.sha256(bearer.slice(7)) : undefined;
         for (let attempt = 0; attempt < 5; attempt++) {
           // A retry after a lost host-return response uses the same saved session.
           const existingHost = room.players.find(p => p.id === room.hostId && p.tokenHash === returnTokenHash && p.name.toLocaleLowerCase() === joined.player.name.toLocaleLowerCase());
@@ -124,7 +135,7 @@ export function createApi(store: RoomStore, options: { now?: () => number } = {}
         }
         throw new RoomError('The room changed. Please try joining again.', 409);
       }
-      const player = await authenticate(request, room);
+      const player = await authenticate(request, room, security);
       if (match[2] === 'presence' && request.method === 'POST') {
         const input = await body(request);
         if (input.connected !== false) throw new RoomError('Use the room connection to reconnect.');
@@ -168,7 +179,7 @@ export function createApi(store: RoomStore, options: { now?: () => number } = {}
         room = await currentRoom(roomCode);
         if (room.recentCommands.includes(key)) return json({ room: await project(room, player.id) });
         if (!personalChoice && input.expectedRevision !== room.revision) return json({ error: 'The room changed. Review the latest state and try again.', room: await project(room, player.id) }, 409);
-        const next = applyRoomCommand(room, player.id, command, now(), secureRandom, await store.getPresence(roomCode));
+        const next = applyRoomCommand(room, player.id, command, now(), random, await store.getPresence(roomCode));
         next.revision = room.revision + 1; next.recentCommands = [...room.recentCommands.slice(-99), key];
         const guard = next.hostId !== room.hostId && room.players.some(p => p.id === room.hostId) ? { hostId: room.hostId, hostAbsentBefore: now() - HOST_RECOVERY_MS } : undefined;
         if (await store.save(next, room.revision, guard)) return json({ room: await project(next, player.id) });

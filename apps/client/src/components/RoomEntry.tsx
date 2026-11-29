@@ -5,15 +5,18 @@ import type { RoomVisibility } from '../../../../packages/multiplayer/room';
 import { PublicRooms } from './PublicRooms';
 import { ConnectionSettings } from './ConnectionSettings';
 import { findRoomServer } from '../../../../packages/multiplayer/discovery';
+import { startDeviceHost } from '../native/deviceHost';
 import { VisibilityChoice } from './RoomVisibility';
 import { AgentArt } from './Marks';
-import { readRoomInvite } from '../../../../packages/multiplayer/invites';
+import { readRoomInvite, roomInviteUrl } from '../../../../packages/multiplayer/invites';
 import { ActionButton, Label, RoomHeader, roomStyles as s } from './RoomUI';
 import { fonts, type Theme } from '../theme/tokens';
 import { requireLocalNetworkAccess } from '../native/localNetwork';
+import { isLocalRoomServer } from '../../../../packages/platform/network';
 
 export function RoomEntry({ client, connection, theme: t, dark, onToggleTheme }: { client: RoomClient; connection: ConnectionState; theme: Theme; dark: boolean; onToggleTheme: () => void }) {
   const compact = useWindowDimensions().width < 760;
+  const entryServerUrl = client.getEntryServerUrl();
   useEffect(() => {
     if (!connection.previousRoom || !connection.resumable) return;
     void client.checkPreviousRoom();
@@ -21,22 +24,40 @@ export function RoomEntry({ client, connection, theme: t, dark, onToggleTheme }:
     return () => clearInterval(timer);
   }, [client, connection.previousRoom?.code, connection.resumable]);
   const [visibility, setVisibility] = useState<RoomVisibility>('private');
-  const [hostName, setHostName] = useState(''); const [joinName, setJoinName] = useState('');
+  const [hostName, setHostName] = useState(''); const [joinName, setJoinName] = useState(() => Platform.OS === 'web' ? (new URL(window.location.href).searchParams.get('name') || '').slice(0, 24) : '');
   const [inviteCode] = useState(() => Platform.OS === 'web' ? readRoomInvite(window.location.href) : '');
   const [roomCode, setRoomCode] = useState(inviteCode);
   const [error, setError] = useState('');
   const [lanServers, setLanServers] = useState<string[]>([]);
-  const hostAvailable = Platform.OS === 'web' || lanServers.length > 0;
   const [checkingAccess, setCheckingAccess] = useState(false);
   const connect = async (hosting: boolean, publicCode?: string, selectedServer?: string) => {
     if (connection.busy || checkingAccess) return;
     setCheckingAccess(true);
     try {
       if (Platform.OS !== 'web') {
-        await requireLocalNetworkAccess('http://field-office.local');
-        const target = selectedServer ?? (hosting ? connection.serverUrl : await findRoomServer(publicCode || roomCode, lanServers));
-        if (!target) throw new Error(hosting ? 'No game host found. Make sure a computer is running The Field Office on this Wi-Fi.' : 'That room was not found on this Wi-Fi. Check the code and the host connection.');
+        let target = selectedServer;
+        if (!target && hosting) {
+          if (entryServerUrl && !isLocalRoomServer(entryServerUrl)) target = entryServerUrl;
+          else {
+            await requireLocalNetworkAccess('http://field-office.local');
+            target = await startDeviceHost();
+          }
+        }
+        if (!target) target = await findRoomServer(publicCode || roomCode, [entryServerUrl, ...lanServers].filter(Boolean)) ?? undefined;
+        if (!target) throw new Error(hosting ? 'The game host could not start. Check your connection.' : 'That room was not found. Check the code and your server connection.');
+        await requireLocalNetworkAccess(target);
         client.setServerUrl(target);
+      }
+      if (Platform.OS === 'web' && !hosting) {
+        let target = selectedServer;
+        if (target === undefined) {
+          const response = await fetch(`/api/lan/resolve?code=${encodeURIComponent(publicCode || roomCode)}`, { cache: 'no-store' });
+          if (response.ok) target = (await response.json()).serverUrl;
+        }
+        if (target && new URL(target).origin !== window.location.origin) {
+          const invite = new URL(roomInviteUrl(target, publicCode || roomCode));
+          invite.searchParams.set('name', joinName); window.location.assign(invite.href); return;
+        }
       }
       setError(''); await client.connect(hosting ? hostName : joinName, hosting ? undefined : publicCode || roomCode, visibility);
     }
@@ -49,20 +70,18 @@ export function RoomEntry({ client, connection, theme: t, dark, onToggleTheme }:
           <Text style={[s.body, { color: t.secondary }]}>You set the match length and start each round. We’ll generate a room code for your guests.</Text>
           {nameField(hostName, setHostName, 'Host name')}
           <VisibilityChoice value={visibility} onChange={setVisibility} disabled={checkingAccess || connection.busy} theme={t}/>
-          <ActionButton theme={t} onPress={() => connect(true)} disabled={checkingAccess || connection.busy || !hostName.trim() || !hostAvailable} icon="flag">{checkingAccess || connection.busy ? 'Connecting…' : 'Host game'}</ActionButton>
-          {Platform.OS !== 'web' && !hostAvailable && <Text style={[s.body, { color: t.secondary, fontSize: 12 }]}>Looking for a game host on your Wi-Fi. Make sure a computer is running The Field Office.</Text>}
+          <ActionButton theme={t} onPress={() => connect(true)} disabled={checkingAccess || connection.busy || !hostName.trim()} icon="flag">{checkingAccess || connection.busy ? 'Connecting…' : 'Host game'}</ActionButton>
         </View>;
   const joinPanel = <View key="join" style={[s.panel, { borderColor: t.line, backgroundColor: t.surface, flex: compact ? undefined : 1 }]}>
           <Label color={t.blue}>FIND YOUR TABLE</Label><Text style={{ color: t.ink, fontFamily: fonts.serif, fontSize: 34, marginTop: 9 }}>Join the table.</Text><Text style={[s.body, { color: t.secondary }]}>{inviteCode ? 'Your invitation includes the room code. Enter your name to join, then choose your team and role.' : 'Choose a public room below, or enter a room code from your host. Choose your team and role, then lock in.'}</Text>
           {nameField(joinName, setJoinName, 'Joining player name')}
-          <PublicRooms client={client} serverUrl={connection.serverUrl}
+          <PublicRooms client={client} serverUrl={entryServerUrl}
             enabled={true}
             canJoin={!checkingAccess && !connection.busy && !!joinName.trim()}
             onJoin={(code, serverUrl) => { setRoomCode(code); void connect(false, code, serverUrl); }}
             onServers={servers => {
               if (Platform.OS === 'web') return;
               setLanServers(current => current.join('|') === servers.join('|') ? current : servers);
-              if (servers.length && !servers.includes(connection.serverUrl) && !connection.busy && !checkingAccess) client.setServerUrl(servers[0]);
             }} theme={t}/>
           <Label color={t.secondary}>JOIN BY ROOM CODE OR INVITE</Label>
           <View style={{ gap: 8 }}><Text style={[s.body, { color: t.secondary, fontSize: 13 }]}>Room code</Text><TextInput testID="room-code-input" accessibilityLabel="Room code" value={roomCode} onChangeText={value => setRoomCode(value.toUpperCase().replace(/\s/g, ''))} maxLength={6} autoCapitalize="characters" autoCorrect={false} placeholder="ABC234" placeholderTextColor={t.faint} style={[s.input, { color: t.blue, borderColor: t.line, backgroundColor: t.background, fontFamily: fonts.mono, fontSize: 22, letterSpacing: 6 }]}/></View>
@@ -85,7 +104,7 @@ export function RoomEntry({ client, connection, theme: t, dark, onToggleTheme }:
         {inviteCode ? [joinPanel, hostPanel] : [hostPanel, joinPanel]}
       </View>
       <Text style={[s.body, { color: t.faint, fontSize: 12, marginTop: 24 }]}>Teams stay together for the match. Keep your role or change it before the next round. First to the majority wins.</Text>
-      {Platform.OS !== 'web' && <ConnectionSettings client={client} serverUrl={connection.serverUrl} disabled={checkingAccess || connection.busy} theme={t}/>}
+      {Platform.OS !== 'web' && <ConnectionSettings client={client} serverUrl={entryServerUrl} disabled={checkingAccess || connection.busy} theme={t}/>}
     </View>
   </ScrollView>;
 }

@@ -20,7 +20,7 @@ export function VisibilityChoice({ value, onChange, disabled, theme: t }: {
       </Pressable>)}
     </View>
     <Text style={[s.body, { color: t.secondary, fontSize: 12 }]}>{value === 'public'
-      ? 'Listed for everyone using this room server. Players can find and join it without entering a code.'
+      ? 'Visible in Public rooms. Players can find and join without entering a code.'
       : 'Unlisted. Players need the room code or an invite link to join.'}</Text>
   </View>;
 }
@@ -32,6 +32,6 @@ export function RoomVisibilitySettings({ client, connection, theme: t }: { clien
       disabled={connection.busy || connection.status !== 'connected'}
       onChange={value => { if (value !== visibility) void client.command({ type: 'set-visibility', visibility: value }).catch(() => {}); }}/>
       : <><Label color={t.secondary}>{visibility === 'public' ? 'PUBLIC ROOM' : 'PRIVATE ROOM'}</Label>
-        <Text style={[s.body, { color: t.secondary, fontSize: 12 }]}>{visibility === 'public' ? 'Listed on this room server.' : 'Join by room code or invite link.'} Only the host can change visibility.</Text></>}
+        <Text style={[s.body, { color: t.secondary, fontSize: 12 }]}>{visibility === 'public' ? 'Visible in Public rooms.' : 'Join by room code or invite link.'} Only the host can change visibility.</Text></>}
   </View>;
 }

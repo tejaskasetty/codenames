@@ -16,6 +16,7 @@ const run = (file, args, cwd = root) => {
   if (result.status !== 0) process.exit(result.status || 1);
 };
 run(process.execPath, ['scripts/native-assets.mjs']);
+run(process.execPath, ['scripts/build-host-assets.mjs']);
 run(process.execPath, ['node_modules/expo/bin/cli', 'prebuild', '--platform', 'android', '--no-install', '--no-clean']);
 const abis = process.env.FIELD_OFFICE_ANDROID_ABIS || 'arm64-v8a';
 run('./gradlew', ['assembleRelease', '--no-daemon', '--max-workers=2', `-PreactNativeArchitectures=${abis}`], resolve(root, 'android'));

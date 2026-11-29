@@ -10,6 +10,7 @@ const run = (file, args, cwd = root) => {
   if (result.status !== 0) process.exit(result.status || 1);
 };
 run(process.execPath, ['scripts/native-assets.mjs']);
+run(process.execPath, ['scripts/build-host-assets.mjs']);
 run(process.execPath, ['node_modules/expo/bin/cli', 'prebuild', '--platform', 'ios', '--no-install', '--no-clean']);
 const xcode = spawnSync('xcodebuild', ['-version'], { env, encoding: 'utf8' });
 if (xcode.status !== 0) {

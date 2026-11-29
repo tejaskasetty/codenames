@@ -7,7 +7,7 @@ export async function requireLocalNetworkAccess(server: string): Promise<void> {
   if (await PermissionsAndroid.check(permission)) return;
   const result = await PermissionsAndroid.request(permission, {
     title: 'Join games on your Wi-Fi',
-    message: 'Allow The Field Office to connect to the room server on your local network.',
+    message: 'Allow Codenames to host and join games on your Wi-Fi.',
     buttonPositive: 'Continue', buttonNegative: 'Cancel',
   });
   if (result !== PermissionsAndroid.RESULTS.GRANTED) throw new Error('Allow Nearby devices or Local network in this app’s phone settings to join a Wi-Fi game.');

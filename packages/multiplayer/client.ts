@@ -25,14 +25,18 @@ export class RoomClient {
   private away = false;
   private storage: StorageLike | null;
   private allowRelative: boolean;
+  private entryServerUrl: string;
+  private entryServerSelected: boolean;
+  private prepareServer?: (serverUrl: string) => Promise<void>;
   private restoring: Promise<void> = Promise.resolve();
   private persisting: Promise<void> = Promise.resolve();
   private credentialsVersion = 0;
   private serverClock: { now: number; receivedAt: number } | null = null;
   getServerNow = () => this.serverClock
     ? this.serverClock.now + performance.now() - this.serverClock.receivedAt : Date.now();
-  constructor(options: { serverUrl?: string; storage?: StorageLike | null; allowRelative?: boolean } = {}) {
+  constructor(options: { serverUrl?: string; storage?: StorageLike | null; allowRelative?: boolean; prepareServer?: (serverUrl: string) => Promise<void> } = {}) {
     this.storage = options.storage || null; this.allowRelative = options.allowRelative ?? true;
+    this.entryServerUrl = options.serverUrl || ''; this.entryServerSelected = options.serverUrl !== undefined; this.prepareServer = options.prepareServer;
     this.state = { room: null, busy: false, status: 'idle', error: '', serverUrl: options.serverUrl || '', resumable: false, previousRoom: null };
     try {
       const raw = this.storage?.getItem(STORAGE_KEY);
@@ -50,12 +54,15 @@ export class RoomClient {
         this.credentials = { code: saved.code, token: saved.token, playerId: saved.playerId,
           name: typeof saved.name === 'string' ? saved.name : '', released: saved.released === true, atMenu: saved.atMenu === true,
           serverUrl: typeof saved.serverUrl === 'string' ? saved.serverUrl : this.state.serverUrl };
+        if (!this.entryServerSelected) this.entryServerUrl = this.credentials.serverUrl!;
         this.update({ serverUrl: this.credentials.serverUrl!, resumable: true,
           previousRoom: { code: saved.code, name: this.credentials.name || '', seatReserved: !this.credentials.released } });
       }
     } catch { /* No recoverable player session. */ }
   }
   getSnapshot = () => this.state;
+  // A saved room keeps its own endpoint; it must not select the server for new games.
+  getEntryServerUrl = () => this.entryServerUrl;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private update(patch: Partial<ConnectionState>) { this.state = { ...this.state, ...patch }; this.listeners.forEach(listener => listener()); }
   private accept(room: RoomView) {
@@ -71,8 +78,8 @@ export class RoomClient {
   setServerUrl = (value: string) => {
     if (this.state.room) return;
     const trimmed = value.trim();
-    if (!trimmed && this.allowRelative) { this.update({ serverUrl: '' }); return; }
-    try { const url = new URL(trimmed); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error(); this.update({ serverUrl: url.origin }); }
+    if (!trimmed && this.allowRelative) { this.entryServerSelected = true; this.entryServerUrl = ''; this.update({ serverUrl: '' }); return; }
+    try { const url = new URL(trimmed); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error(); this.entryServerSelected = true; this.entryServerUrl = url.origin; this.update({ serverUrl: url.origin }); }
     catch { throw new Error('Enter the room server’s http:// or https:// address.'); }
   };
   private async request(path: string, init: RequestInit = {}, serverUrl = this.state.serverUrl) {
@@ -142,7 +149,11 @@ export class RoomClient {
   resume = async (inviteCode?: string) => {
     await this.restoring;
     if (!this.credentials || this.credentials.atMenu || this.credentials.released || (inviteCode && this.credentials.code !== inviteCode)) return;
-    this.away = false; this.update({ status: 'connecting', error: '' }); await this.refresh();
+    const saved = this.credentials; const generation = this.generation;
+    const serverUrl = saved.serverUrl ?? this.state.serverUrl;
+    await this.prepareServer?.(serverUrl);
+    if (generation !== this.generation || saved !== this.credentials) return;
+    this.away = false; this.update({ serverUrl, status: 'connecting', error: '' }); await this.refresh();
   };
   rejoin = async () => {
     await this.restoring;
@@ -151,7 +162,7 @@ export class RoomClient {
     this.update({ serverUrl: saved.serverUrl ?? this.state.serverUrl, error: '' });
     if (saved.released) {
       if (!saved.name) { this.update({ error: 'Enter your name to rejoin this room.' }); return; }
-      await this.connect(saved.name, saved.code); return;
+      await this.connect(saved.name, saved.code, 'private', saved.serverUrl ?? this.state.serverUrl); return;
     }
     saved.atMenu = false; await this.remember();
     if (saved !== this.credentials) return;
@@ -168,26 +179,29 @@ export class RoomClient {
       // A temporary server/network outage keeps the saved room available to retry.
     }
   };
-  listPublicRooms = async (): Promise<PublicRoomSummary[]> => (await this.request('/api/rooms')).rooms;
-  connect = async (name: string, code?: string, visibility: RoomVisibility = 'private') => {
+  listPublicRooms = async (): Promise<PublicRoomSummary[]> => (await this.request('/api/rooms', {}, this.entryServerUrl)).rooms;
+  connect = async (name: string, code?: string, visibility: RoomVisibility = 'private', serverUrl?: string) => {
     await this.restoring;
+    serverUrl ??= this.entryServerUrl;
     if (this.state.busy) return;
     const saved = this.credentials;
     if (code && saved && !saved.released && saved.code === code.trim().toUpperCase() &&
-        saved.serverUrl === this.state.serverUrl && saved.name?.toLocaleLowerCase() === name.trim().toLocaleLowerCase()) {
+        saved.serverUrl === serverUrl && saved.name?.toLocaleLowerCase() === name.trim().toLocaleLowerCase()) {
       await this.rejoin(); return;
     }
     this.credentialsVersion++;
     const generation = ++this.generation; clearTimeout(this.timer);
-    this.update({ busy: true, status: 'connecting', error: '' });
+    this.update({ serverUrl, busy: true, status: 'connecting', error: '' });
     try {
+      await this.prepareServer?.(serverUrl);
+      if (generation !== this.generation) return;
       const normalized = code?.trim().toUpperCase();
       if (code !== undefined && !/^[A-Z2-9]{6}$/.test(normalized || '')) throw new Error('Enter the six-character room code.');
-      const returnSession = saved && saved.code === normalized && saved.serverUrl === this.state.serverUrl && saved.name?.toLocaleLowerCase() === name.trim().toLocaleLowerCase();
-      const data = await this.request(code === undefined ? '/api/rooms' : `/api/rooms/${normalized}/join`, { method: 'POST', ...(returnSession ? { headers: { authorization: `Bearer ${saved.token}` } } : {}), body: JSON.stringify(code === undefined ? { name, visibility } : { name }) });
+      const returnSession = saved && saved.code === normalized && saved.serverUrl === serverUrl && saved.name?.toLocaleLowerCase() === name.trim().toLocaleLowerCase();
+      const data = await this.request(code === undefined ? '/api/rooms' : `/api/rooms/${normalized}/join`, { method: 'POST', ...(returnSession ? { headers: { authorization: `Bearer ${saved.token}` } } : {}), body: JSON.stringify(code === undefined ? { name, visibility } : { name }) }, serverUrl);
       if (generation !== this.generation) return;
       const member = [...data.room.players, ...(data.room.queue || [])].find((p: { id: string }) => p.id === data.room.youId);
-      this.credentials = { ...data.credentials, name: member?.name || name.trim(), serverUrl: this.state.serverUrl, released: false, atMenu: false };
+      this.credentials = { ...data.credentials, name: member?.name || name.trim(), serverUrl, released: false, atMenu: false };
       await this.remember();
       if (generation !== this.generation) return;
       this.accept(data.room); this.update({ error: '' }); this.schedule();

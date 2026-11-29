@@ -1,43 +1,46 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AppState, Platform, Pressable, Text, View } from 'react-native';
 import type { RoomClient } from '../../../../packages/multiplayer/client';
-import { discoverPublicRooms, type ListedRoom } from '../../../../packages/multiplayer/discovery';
+import { discoverPublicRooms, discoverWebRooms, type ListedRoom } from '../../../../packages/multiplayer/discovery';
 import { useLanDiscovery } from '../native/lanDiscovery';
 import { fonts, type Theme } from '../theme/tokens';
 import { ActionButton, roomStyles as s } from './RoomUI';
 import { Icon } from './Marks';
+import { isLocalRoomServer } from '../../../../packages/platform/network';
 
 export function PublicRooms({ client, serverUrl, enabled, canJoin, onJoin, onServers, theme: t }: {
   client: RoomClient; serverUrl: string; enabled: boolean; canJoin: boolean;
   onJoin: (code: string, serverUrl: string) => void; onServers?: (servers: string[]) => void; theme: Theme;
 }) {
   const native = Platform.OS !== 'web';
-  const lan = useLanDiscovery(native && enabled);
+  const hosted = !!serverUrl && !isLocalRoomServer(serverUrl);
+  const lan = useLanDiscovery(native && enabled && !hosted);
   const [rooms, setRooms] = useState<ListedRoom[]>([]);
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const [foundHost, setFoundHost] = useState(false); const [refresh, setRefresh] = useState(0);
   const serversCallback = useRef(onServers); serversCallback.current = onServers;
   useEffect(() => {
     let active = true; let loading = false;
-    if (!enabled || native && !lan.ready) { setBusy(native && lan.searching); setError(lan.error); return; }
+    if (!enabled || native && !serverUrl && !lan.ready) { setBusy(native && lan.searching); setError(lan.error); return; }
     const load = async (silent = false) => {
       if (loading) return; loading = true;
       if (!silent) setBusy(true);
       try {
-        const result = await discoverPublicRooms(lan.hosts, native ? serverUrl || null : serverUrl);
+        const result = native ? await discoverPublicRooms(lan.hosts, serverUrl || null) : await discoverWebRooms(window.location.origin);
         if (active) {
           setRooms(result.rooms); setFoundHost(result.servers.length > 0);
-          setError(result.servers.length ? '' : native ? lan.error : 'Games could not be loaded. Refresh to try again.');
+          setError(result.servers.length ? '' : native && !hosted ? lan.error : 'Games could not be loaded. Check your connection, then refresh.');
           serversCallback.current?.(result.servers);
         }
-      } finally { loading = false; if (active) setBusy(false); }
+      } catch { if (active) setError('Games could not be loaded. Refresh to try again.'); }
+      finally { loading = false; if (active) setBusy(false); }
     };
     void load(); const timer = setInterval(() => { void load(true); }, 10_000);
     const foreground = () => { void load(true); };
     const appState = AppState.addEventListener('change', state => { if (state === 'active') foreground(); });
     if (!native) window.addEventListener('focus', foreground);
     return () => { active = false; clearInterval(timer); appState.remove(); if (!native) window.removeEventListener('focus', foreground); };
-  }, [serverUrl, enabled, native, lan.ready, lan.hosts, lan.error, lan.searching, refresh]);
+  }, [serverUrl, enabled, native, hosted, lan.ready, lan.hosts, lan.error, lan.searching, refresh]);
 
   return <View testID="public-room-directory" style={{ gap: 16, borderWidth: 1, borderColor: t.blue, backgroundColor: t.blueWash, borderRadius: 6, padding: 18 }}>
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
@@ -53,7 +56,7 @@ export function PublicRooms({ client, serverUrl, enabled, canJoin, onJoin, onSer
     {!enabled ? <Text style={[s.body, { color: t.secondary }]}>Looking for games on your Wi-Fi…</Text>
       : <>
         {!!error && <Text accessibilityRole="alert" style={[s.body, { color: t.red }]}>{error}</Text>}
-        {!error && !rooms.length && <Text style={[s.body, { color: t.secondary }]}>{busy || lan.searching ? 'Looking for public rooms…' : native && !foundHost ? 'No game hosts found on this Wi-Fi. Start The Field Office on a computer, then refresh.' : 'No public rooms yet. Host a public room, or join by code below.'}</Text>}
+        {!error && !rooms.length && <Text style={[s.body, { color: t.secondary }]}>{busy || lan.searching ? 'Looking for public rooms…' : native && !foundHost ? 'No game hosts found on this Wi-Fi. Host a public room on any phone or computer, then refresh.' : 'No public rooms yet. Host a public room, or join by code below.'}</Text>}
         {rooms.map(room => <View testID={`public-room-${room.code}`} key={`${room.serverUrl}/${room.code}`} style={{ borderWidth: 1, borderColor: t.line, borderLeftWidth: 4, borderLeftColor: t.blue, backgroundColor: t.surface, borderRadius: 4, padding: 16, gap: 12 }}>
           <Text style={{ color: t.blue, fontFamily: fonts.sans, fontSize: 12, fontWeight: '700' }}>{room.phase === 'lobby' ? 'LOBBY OPEN' : room.phase === 'playing' ? `ROUND ${room.round} IN PROGRESS` : room.phase === 'complete' ? 'MATCH FINISHED' : `PREPARING ROUND ${room.round}`}</Text>
           <Text style={{ color: t.ink, fontFamily: fonts.serif, fontSize: 27, lineHeight: 33 }}>{room.hostName}’s room</Text>
