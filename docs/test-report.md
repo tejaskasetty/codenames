@@ -240,6 +240,25 @@ The Android public directory showed the same online rooms as the hosted director
 The updated APK is `builds/android/codenames.apk`, also copied to the chat workspace as `downloads/codenames-hosted-android.apk` and `downloads/codenames-2026-11-28-arm64.apk`. All three copies match: 27,571,304 bytes; SHA-256 `8de83e4d48ab59b4a9ba34709bfe436979d413233d667d4b30e69ba0e82a1ae0`. Package `com.fieldoffice.prototype`, version 0.1.0, ARM64, minimum Android API 24. Build and source metadata were refreshed beside the APK. The hosted Site was not changed during this APK rebuild.
 
 
+## Standard / Extended word lists — November 28, 2026
+
+The final word-list UI offers Standard (the original 400-entry English base pack) or Extended (Field Notes), which automatically combines Standard with the built-in 132-entry Field Notes pack to yield 499 unique words. The intermediate manual word-entry draft was removed at the user's request. No player or host supplies words, and there are no word-entry prompts or word-save prerequisites.
+
+The selected pool remains host-controlled in the lobby, visible to guests, fixed for the match and persisted through reconnects, SQLite restarts and later rounds. Difficulty, vocabulary and history changes remain deferred in gameplay-roadmap.md. Before this feature, rounds automatically drew 25 words from Field Notes alone.
+
+
+Validation of the final automatic-list version: all 142 regression tests passed, and TypeScript plus the production client/server build passed. The checks cover the exact source-list snapshot, the 499-word automatic union, distinct 25-word boards, identity distribution, host-only selection, match locking, legacy settings, ignored manual-entry fields, compound clue checks and SQLite persistence.
+
+Browser fixture CYJWXF verified the host's toggle, guest synchronization, settings after reload and switching back to Standard. Both host and guest word-list panels had no text-entry field; there were no word-save buttons. Test players exited explicitly, the disposable tabs were closed, and the isolated local server was stopped. No vocabulary filtering was added: the user withdrew that recommendation and retained literary terms. Hosted deployment and APK packaging were not performed for this change.
+
+
+## Soft / Strict toggle — November 28, 2026
+
+Countdown behavior now uses a two-option Soft / Strict toggle matching the word-list selector. Selecting a mode saves it immediately, independently of unsaved timer-duration edits. The host-only lobby permissions, fixed match settings and server-owned zero-time behavior are unchanged. Use default limits immediately restores 90-second clues, 120-second guesses and Strict mode.
+
+All 142 regression tests passed. TypeScript and the production client/server build passed. In disposable browser room W7JRDX, Soft saved without pressing Save time limits, synchronized to a read-only guest view and survived reload. Switching to Strict preserved a 45-second draft while the guest continued seeing the saved 90-second duration; saving the duration then synchronized 45 seconds without changing Strict. Switching to Soft with a 66-second draft and discarding the draft restored 45 seconds while retaining Soft. Restoring defaults immediately selected Strict and 90/120 seconds without a second save. The participants explicitly exited, temporary tabs were closed and the isolated local server was stopped. No hosted deployment or APK rebuild was performed.
+
+
 ## Android mobile-data routing fix
 
 Android 0.1.1 (version code 2) separates the selected new-game/public-directory server from saved player-session endpoints. A restored LAN session, including a delayed SecureStore read, can no longer send Host game to the phone's Wi-Fi-only server. Explicit saved-room rejoining retains its original endpoint and identity. Discovery no longer silently selects a LAN host, and native server restoration runs only while preparing a local connection or reconnect.

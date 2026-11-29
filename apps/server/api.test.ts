@@ -57,12 +57,12 @@ test('late clues and guesses are rejected server-side, even without a prior coun
   const f = await timedFixture();
   f.setNow(1090000);
   const lateClue = await f.api(request('/api/rooms/TMR234/commands', 'POST', {
-    expectedRevision: f.room.revision, commandId: 'late-clue-at-deadline', command: { type: 'game', action: { type: 'clue', word: 'TIMETEST', count: 2 } },
+    expectedRevision: f.room.revision, commandId: 'late-clue-at-deadline', command: { type: 'game', action: { type: 'clue', word: 'QZXQZX', count: 2 } },
   }, f.tokens[0]));
   assert.equal(lateClue.status, 409); assert.equal((await lateClue.json()).room.game.activeTeam, 'blue');
   const g = await timedFixture();
   const clueResponse = await g.api(request('/api/rooms/TMR234/commands', 'POST', {
-    expectedRevision: g.room.revision, commandId: 'timed-valid-clue', command: { type: 'game', action: { type: 'clue', word: 'TIMETEST', count: 2 } },
+    expectedRevision: g.room.revision, commandId: 'timed-valid-clue', command: { type: 'game', action: { type: 'clue', word: 'QZXQZX', count: 2 } },
   }, g.tokens[0]));
   const clue = (await clueResponse.json()).room; assert.equal(clue.stageDeadlineAt, 1120000);
   g.setNow(1120000);
@@ -360,7 +360,7 @@ test('soft timer polls and server restart preserve overdue stages and accept lat
     const overdue = await view();
     assert.equal(overdue.timerMode, 'soft'); assert.equal(overdue.game!.activeTeam, 'red'); assert.equal(overdue.game!.phase, 'clue');
     assert.equal(overdue.stageDeadlineAt, 1090000); assert.equal(overdue.revision, f.room.revision);
-    assert.equal((await send(f.tokens[0], { type: 'game', action: { type: 'clue', word: 'TIMETEST', count: 2 } })).status, 200);
+    assert.equal((await send(f.tokens[0], { type: 'game', action: { type: 'clue', word: 'QZXQZX', count: 2 } })).status, 200);
     const clue = await view(); assert.equal(clue.stageDeadlineAt, now + 120000);
     now += 120001;
     const card = clue.game!.cards.find(c => c.identity === 'red')!;

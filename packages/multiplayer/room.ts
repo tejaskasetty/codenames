@@ -1,6 +1,7 @@
 import { cloneGameData } from '../platform/clone';
 import { HOST_RECOVERY_MS, roomEndedMessage, hostRecovery, maintainRoomPresence, playerOnline, presenceView, roomIdleClosesAt, type PresenceSnapshot, type RoomPresenceView } from './presence';
 import { applyAction, createGame, expireStage, otherTeam, projectGame, validateSelection, type GameAction, type GameState, type GameView, type Role, type Team } from '../games/codenames/engine/game';
+import { roomWordList, validWordListMode, wordPool, type WordListMode, type WordListSettings } from '../games/codenames/wordpacks/catalog';
 
 export type TimerMode = 'soft' | 'strict';
 export const roomTimerMode = (room: { timerMode?: TimerMode }): TimerMode => room.timerMode === 'soft' ? 'soft' : 'strict';
@@ -35,6 +36,7 @@ export interface RoomState {
   lastReveal: { id: string; cardIds: string[]; at: number } | null;
   selections: Record<string, string[]>;
   queue: QueuedPlayer[];
+  wordList: WordListSettings;
   timeLimits: TimeLimits; timerMode: TimerMode; stageDeadlineAt: number | null;
   recentCommands: string[]; createdAt: number; expiresAt: number;
   presenceStartedAt?: number; hostVotes?: Record<string, string>; endedAt?: number | null; endReason?: 'inactive' | 'empty';
@@ -65,6 +67,7 @@ export type RoomCommand =
   | { type: 'set-team'; team: Team }
   | { type: 'lock-team'; locked: boolean }
   | { type: 'set-format'; bestOf: number }
+  | { type: 'set-word-list'; mode: WordListMode }
   | { type: 'set-visibility'; visibility: RoomVisibility }
   | { type: 'set-time-limits'; clueSeconds: number; guessSeconds: number; timerMode?: TimerMode }
   | { type: 'start-match' }
@@ -92,6 +95,7 @@ export function validFormat(bestOf: number) {
 export function newRoom(code: string, host: RoomPlayer, now = Date.now(), visibility: RoomVisibility = 'private'): RoomState {
   return { code, hostId: host.id, revision: 1, visibility, phase: 'lobby', players: [host], bestOf: 3,
     round: 1, score: { red: 0, blue: 0 }, results: [], matchWinner: null, game: null,
+    wordList: { mode: 'standard' },
     lastReveal: null, selections: {}, queue: [], timeLimits: { ...DEFAULT_TIME_LIMITS }, timerMode: 'strict', stageDeadlineAt: null,
     presenceStartedAt: now, hostVotes: {}, endedAt: null, lastHostChange: null,
     recentCommands: [], createdAt: now, expiresAt: now + 24 * 60 * 60 * 1000 };
@@ -192,6 +196,7 @@ export function applyRoomCommand(room: RoomState, actorId: string, command: Room
   next.visibility = roomVisibility(next);
   next.selections ||= {};
   next.queue ||= [];
+  next.wordList = roomWordList(next);
   next.timeLimits = roomTimeLimits(next);
   next.timerMode = roomTimerMode(next);
   next.stageDeadlineAt ??= null;
@@ -247,6 +252,11 @@ export function applyRoomCommand(room: RoomState, actorId: string, command: Room
     case 'set-format':
       host(); phase('lobby'); if (!validFormat(command.bestOf)) throw new RoomError('Best-of must be an odd number from 1 to 99.');
       next.bestOf = command.bestOf; break;
+    case 'set-word-list':
+      host(); phase('lobby');
+      if (!validWordListMode(command.mode)) throw new RoomError('Choose Standard or Extended words.');
+      next.wordList = { mode: command.mode };
+      break;
     case 'set-time-limits':
       host(); phase('lobby');
       if (!validTimeLimit(command.clueSeconds) || !validTimeLimit(command.guessSeconds))
@@ -282,10 +292,10 @@ export function applyRoomCommand(room: RoomState, actorId: string, command: Room
     }
     case 'start-round':
       host(); phase('roles'); if (!rolesReady(next)) throw new RoomError('Each team needs one spymaster, and every player must lock their role.');
-      next.game = createGame(random, next.round % 2 === 1 ? 'red' : 'blue'); next.lastReveal = null; next.selections = {}; next.phase = 'playing'; break;
+      next.game = createGame(random, next.round % 2 === 1 ? 'red' : 'blue', wordPool(next.wordList)); next.lastReveal = null; next.selections = {}; next.phase = 'playing'; break;
     case 'restart-round':
       host(); phase('playing');
-      next.game = createGame(random, next.round % 2 === 1 ? 'red' : 'blue'); next.lastReveal = null; next.selections = {}; break;
+      next.game = createGame(random, next.round % 2 === 1 ? 'red' : 'blue', wordPool(next.wordList)); next.lastReveal = null; next.selections = {}; break;
     case 'approve-player': {
       host(); const waiting = next.queue.find(p => p.id === command.playerId);
       if (!waiting) throw new RoomError('That player is no longer waiting.', 409);
@@ -347,7 +357,7 @@ export function projectRoom(room: RoomState, playerId: string, now = Date.now(),
   return { ...rest, visibility: roomVisibility(room), players: players.map(({ tokenHash: _secret, ...p }) => p), youId: playerId,
     queue: (queue || []).map(({ tokenHash: _secret, ...p }) => p),
     selections: waiting ? {} : Object.fromEntries(Object.entries(room.selections || {}).filter(([id]) => players.some(p => p.id === id && p.team === player.team))),
-    timeLimits: roomTimeLimits(room), timerMode: roomTimerMode(room), stageDeadlineAt: room.stageDeadlineAt ?? null, serverNow: now,
+    wordList: roomWordList(room), timeLimits: roomTimeLimits(room), timerMode: roomTimerMode(room), stageDeadlineAt: room.stageDeadlineAt ?? null, serverNow: now,
     ...(presence ? { presence: presenceView(room, presence, now, playerId) } : {}),
     winsNeeded: targetWins(room.bestOf), game: game && !waiting ? projectGame(game, player.role) : null };
 }

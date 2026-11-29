@@ -24,7 +24,7 @@ test('host configures independent stage limits before the match; defaults are 90
 test('fresh clue and guessing clocks start on stage changes, never on selections or partial reveals', () => {
   let room = applyRoomCommand(roles(), 'host', { type: 'start-round' }, 1000);
   assert.equal(room.stageDeadlineAt, 91000);
-  room = applyRoomCommand(room, 'host', { type: 'game', action: { type: 'clue', word: 'TIMETEST', count: 2 } }, 11000);
+  room = applyRoomCommand(room, 'host', { type: 'game', action: { type: 'clue', word: 'QZXQZX', count: 2 } }, 11000);
   assert.equal(room.stageDeadlineAt, 131000);
   const card = room.game!.cards.find(c => c.identity === 'red')!;
   room = applyRoomCommand(room, 'r2', { type: 'set-selection', cardIds: [card.id] }, 21000);
@@ -55,7 +55,7 @@ test('clue expiry skips the turn while preserving banked guesses and queued appr
 
 test('guess expiry banks the balance, clears every nomination, and rejects contacts at the deadline', () => {
   let room = applyRoomCommand(roles(), 'host', { type: 'start-round' }, 1000);
-  room = applyRoomCommand(room, 'host', { type: 'game', action: { type: 'clue', word: 'TIMETEST', count: 2 } }, 2000);
+  room = applyRoomCommand(room, 'host', { type: 'game', action: { type: 'clue', word: 'QZXQZX', count: 2 } }, 2000);
   const card = room.game!.cards.find(c => c.identity === 'red')!;
   room = applyRoomCommand(room, 'r2', { type: 'set-selection', cardIds: [card.id] }, 3000);
   assert.throws(() => applyRoomCommand(room, 'r2', { type: 'guess-selection', cardIds: [card.id] }, 122000), /Time is up/);
@@ -72,7 +72,7 @@ test('untimed stages, round restart, completion and legacy rooms retain the corr
   room = applyRoomCommand(room, 'host', { type: 'set-time-limits', clueSeconds: 0, guessSeconds: 10 });
   room = applyRoomCommand(roles(room), 'host', { type: 'start-round' }, 1000);
   assert.equal(room.stageDeadlineAt, null); assert.equal(expireRoomStage(room, 9999999999), room);
-  room = applyRoomCommand(room, 'host', { type: 'game', action: { type: 'clue', word: 'TIMETEST', count: 2 } }, 2000);
+  room = applyRoomCommand(room, 'host', { type: 'game', action: { type: 'clue', word: 'QZXQZX', count: 2 } }, 2000);
   assert.equal(room.stageDeadlineAt, 12000);
   const restarted = applyRoomCommand(room, 'host', { type: 'restart-round' }, 3000);
   assert.equal(restarted.stageDeadlineAt, null); assert.deepEqual(restarted.timeLimits, room.timeLimits);
@@ -343,7 +343,7 @@ test('soft countdowns preserve turns and selections at zero while allowing late 
   room = applyRoomCommand(roles(room), 'host', { type: 'start-round' }, 1000);
   assert.equal(room.timerMode, 'soft'); assert.equal(room.stageDeadlineAt, 6000);
   assert.equal(expireRoomStage(room, 100000), room);
-  room = applyRoomCommand(room, 'host', { type: 'game', action: { type: 'clue', word: 'TIMETEST', count: 2 } }, 100000);
+  room = applyRoomCommand(room, 'host', { type: 'game', action: { type: 'clue', word: 'QZXQZX', count: 2 } }, 100000);
   assert.equal(room.stageDeadlineAt, 105000); assert.equal(room.game!.activeTeam, 'red');
   const card = room.game!.cards.find(c => c.identity === 'red')!;
   room = applyRoomCommand(room, 'r2', { type: 'set-selection', cardIds: [card.id] }, 104000);
@@ -386,4 +386,56 @@ test('leaving a selected team clears only that player’s team, role and readine
   assert.throws(() => applyRoomCommand(playing(), 'host', { type: 'leave-team' }), /fixed/);
   const queued = joinRoom(playing(), player('waiting'));
   assert.throws(() => applyRoomCommand(queued, 'waiting', { type: 'leave-team' }), /Wait/);
+});
+
+
+test('only the host chooses an automatic built-in pool in the lobby', () => {
+  const room = lobby();
+  assert.deepEqual(room.wordList, { mode: 'standard' });
+  assert.throws(() => applyRoomCommand(room, 'r2', { type: 'set-word-list', mode: 'extended' }), /host/);
+  assert.throws(() => applyRoomCommand(room, 'host', { type: 'set-word-list', mode: 'unknown' as 'standard' }), /Standard or Extended/);
+  assert.deepEqual(room.wordList, { mode: 'standard' });
+  const configured = applyRoomCommand(room, 'host', { type: 'set-word-list', mode: 'extended' });
+  assert.deepEqual(configured.wordList, { mode: 'extended' });
+  assert.deepEqual(projectRoom(configured, 'r2').wordList, configured.wordList);
+  assert.deepEqual(room.wordList, { mode: 'standard' });
+});
+
+test('word-list settings lock for the match and survive restarts, subsequent rounds and a new match', () => {
+  let room = applyRoomCommand(lobby(), 'host', { type: 'set-word-list', mode: 'extended' });
+  room = roles(room);
+  const toggle = { type: 'set-word-list' as const, mode: 'standard' as const };
+  assert.throws(() => applyRoomCommand(room, 'host', toggle), /fixed/);
+  room = applyRoomCommand(room, 'host', { type: 'start-round' });
+  assert.throws(() => applyRoomCommand(room, 'host', toggle), /fixed/);
+  const settings = room.wordList;
+  room = applyRoomCommand(room, 'host', { type: 'restart-round' });
+  assert.deepEqual(room.wordList, settings);
+  room = applyRoomCommand(room, 'host', { type: 'game', action: { type: 'clue', word: 'QZXQZX', count: 1 } });
+  room = applyRoomCommand(room, 'r2', { type: 'guess-selection', cardIds: [room.game!.cards.find(card => card.identity === 'assassin')!.id] });
+  assert.throws(() => applyRoomCommand(room, 'host', toggle), /fixed/);
+  room = applyRoomCommand(room, 'host', { type: 'next-round' });
+  for (const p of room.players) room = applyRoomCommand(room, p.id, { type: 'lock-role', locked: true });
+  room = applyRoomCommand(room, 'host', { type: 'start-round' });
+  assert.deepEqual(room.wordList, settings);
+  room = applyRoomCommand(room, 'b1', { type: 'game', action: { type: 'clue', word: 'QZXQZX', count: 1 } });
+  // Give the leading Blue team its second win and open a fresh match.
+  room.game!.cards = room.game!.cards.map(card => card.identity === 'blue' ? { ...card, revealed: true } : card);
+  const lastBlue = room.game!.cards.find(card => card.identity === 'blue')!;
+  lastBlue.revealed = false;
+  room = applyRoomCommand(room, 'b2', { type: 'guess-selection', cardIds: [lastBlue.id] });
+  assert.equal(room.phase, 'complete');
+  room = applyRoomCommand(room, 'host', { type: 'new-match' });
+  assert.deepEqual(room.wordList, settings);
+  room = applyRoomCommand(room, 'host', toggle);
+  assert.deepEqual(room.wordList, { mode: 'standard' });
+});
+
+test('legacy room projection supplies Extended without changing the existing board', () => {
+  const room = playing();
+  const { wordList: _wordList, ...legacy } = room;
+  const projected = projectRoom(legacy as RoomState, 'r2');
+  assert.deepEqual(projected.wordList, { mode: 'extended' });
+  assert.deepEqual(projected.game!.cards.map(card => card.word), room.game!.cards.map(card => card.word));
+  assert.ok(projected.game!.cards.every(card => card.identity === null));
 });

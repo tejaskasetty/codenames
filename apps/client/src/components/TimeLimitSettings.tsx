@@ -12,14 +12,17 @@ export function TimeLimitSettings({ client, connection, theme: t, onDirtyChange 
 }) {
   const room = connection.room!; const saved = roomTimeLimits(room); const savedMode = roomTimerMode(room);
   const editable = room.youId === room.hostId && room.phase === 'lobby';
-  const [mode, setMode] = useState<TimerMode>(savedMode);
   const [clue, setClue] = useState(String(saved.clueSeconds));
   const [guess, setGuess] = useState(String(saved.guessSeconds));
-  useEffect(() => { setClue(String(saved.clueSeconds)); setGuess(String(saved.guessSeconds)); setMode(savedMode); }, [saved.clueSeconds, saved.guessSeconds, savedMode]);
+  useEffect(() => { setClue(String(saved.clueSeconds)); setGuess(String(saved.guessSeconds)); }, [saved.clueSeconds, saved.guessSeconds]);
   const valid = /^\d+$/.test(clue) && /^\d+$/.test(guess) && validTimeLimit(Number(clue)) && validTimeLimit(Number(guess));
-  const dirty = editable && (clue !== String(saved.clueSeconds) || guess !== String(saved.guessSeconds) || mode !== savedMode);
+  const dirty = editable && (clue !== String(saved.clueSeconds) || guess !== String(saved.guessSeconds));
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   const busy = connection.busy || connection.status !== 'connected';
+  const saveMode = (timerMode: TimerMode) => {
+    if (timerMode === savedMode) return;
+    void client.command({ type: 'set-time-limits', clueSeconds: saved.clueSeconds, guessSeconds: saved.guessSeconds, timerMode }).catch(() => {});
+  };
   const fields = [
     { title: 'Spymaster · clue and number', label: 'Clue time limit in seconds', value: clue, set: setClue, seconds: saved.clueSeconds },
     { title: 'Operatives · guesses and passing', label: 'Guessing time limit in seconds', value: guess, set: setGuess, seconds: saved.guessSeconds },
@@ -29,14 +32,14 @@ export function TimeLimitSettings({ client, connection, theme: t, onDirtyChange 
     <Text style={[s.body, { color: t.secondary }]}>A fresh clue timer starts each turn. Submitting the clue starts a separate guessing timer. Choose whether zero is a reminder or automatically ends the turn.</Text>
     {editable ? <View style={{ gap: 10 }}>
       <Text style={{ color: t.ink, fontFamily: fonts.sans, fontSize: 16, fontWeight: '600' }}>Countdown behavior</Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>{(['soft', 'strict'] as const).map(value => <Pressable key={value}
-        accessibilityRole="radio" accessibilityLabel={`${value === 'soft' ? 'Soft' : 'Strict'} countdown`} aria-checked={mode === value}
-        accessibilityState={{ checked: mode === value, disabled: busy }} disabled={busy} onPress={() => setMode(value)}
-        style={{ borderWidth: 1, borderRadius: 4, padding: 13, flex: 1, minWidth: 100, borderColor: mode === value ? t.ink : t.line, backgroundColor: mode === value ? t.subtle : 'transparent' }}>
-        <Text style={{ color: t.ink, fontFamily: fonts.sans, fontSize: 14 }}>{value === 'soft' ? 'Soft' : 'Strict'}</Text>
+      <View testID="timer-mode-toggle" accessibilityRole="radiogroup" accessibilityLabel="Countdown behavior" style={{ flexDirection: 'row', gap: 10 }}>{(['soft', 'strict'] as const).map(value => <Pressable key={value} testID={`timer-mode-${value}`}
+        accessibilityRole="radio" accessibilityLabel={`${value === 'soft' ? 'Soft' : 'Strict'} countdown`} aria-checked={savedMode === value}
+        accessibilityState={{ checked: savedMode === value, disabled: busy }} disabled={busy} onPress={() => saveMode(value)}
+        style={{ borderWidth: 1, borderRadius: 4, padding: 14, flex: 1, borderColor: savedMode === value ? t.ink : t.line, backgroundColor: savedMode === value ? t.subtle : 'transparent' }}>
+        <Text style={{ color: t.ink, fontFamily: fonts.sans, fontSize: 16, fontWeight: '600' }}>{value === 'soft' ? 'Soft' : 'Strict'}</Text>
       </Pressable>)}</View>
     </View> : <Text testID="saved-timer-mode" style={{ color: t.ink, fontFamily: fonts.sans, fontSize: 16 }}>{savedMode === 'soft' ? 'Soft countdown' : 'Strict countdown'}</Text>}
-    <Text style={[s.body, { color: t.secondary }]}>{(editable ? mode : savedMode) === 'soft'
+    <Text style={[s.body, { color: t.secondary }]}>{savedMode === 'soft'
       ? 'Soft: a reminder at zero. The same turn continues, and players can still give a clue, guess or pass.'
       : 'Strict: at zero, the turn passes automatically. Unused guesses are banked.'}</Text>
     {fields.map(field => <View key={field.label} style={{ gap: 10 }}>
@@ -57,10 +60,10 @@ export function TimeLimitSettings({ client, connection, theme: t, onDirtyChange 
     </View>)}
     {editable && <>
       <Text style={{ color: valid ? t.secondary : t.red, fontFamily: fonts.sans, fontSize: 14 }}>Use 5–1800 seconds, or 0 to turn a timer off. Limits and mode stay fixed for the match.</Text>
-      <ActionButton theme={t} disabled={busy || !dirty || !valid} icon="clock" onPress={() => { void client.command({ type: 'set-time-limits', clueSeconds: Number(clue), guessSeconds: Number(guess), timerMode: mode }).catch(() => {}); }}>Save time limits</ActionButton>
-      {dirty && <ActionButton theme={t} secondary disabled={busy} onPress={() => { setClue(String(saved.clueSeconds)); setGuess(String(saved.guessSeconds)); setMode(savedMode); }}>Discard timer changes</ActionButton>}
+      <ActionButton theme={t} disabled={busy || !dirty || !valid} icon="clock" onPress={() => { void client.command({ type: 'set-time-limits', clueSeconds: Number(clue), guessSeconds: Number(guess), timerMode: savedMode }).catch(() => {}); }}>Save time limits</ActionButton>
+      {dirty && <ActionButton theme={t} secondary disabled={busy} onPress={() => { setClue(String(saved.clueSeconds)); setGuess(String(saved.guessSeconds)); }}>Discard timer changes</ActionButton>}
       <Text accessibilityLiveRegion="polite" style={{ color: t.secondary, fontFamily: fonts.sans, fontSize: 14 }}>{dirty ? 'Save your time limits before starting the match.' : `Saved: clues ${saved.clueSeconds ? formatTime(saved.clueSeconds) : 'off'} · guesses ${saved.guessSeconds ? formatTime(saved.guessSeconds) : 'off'} · ${savedMode} countdown`}</Text>
-      {(saved.clueSeconds !== DEFAULT_TIME_LIMITS.clueSeconds || saved.guessSeconds !== DEFAULT_TIME_LIMITS.guessSeconds || savedMode !== 'strict') && !dirty && <ActionButton theme={t} secondary disabled={busy} onPress={() => { setClue(String(DEFAULT_TIME_LIMITS.clueSeconds)); setGuess(String(DEFAULT_TIME_LIMITS.guessSeconds)); setMode('strict'); }}>Use default limits</ActionButton>}
+      {(saved.clueSeconds !== DEFAULT_TIME_LIMITS.clueSeconds || saved.guessSeconds !== DEFAULT_TIME_LIMITS.guessSeconds || savedMode !== 'strict') && !dirty && <ActionButton theme={t} secondary disabled={busy} onPress={() => { void client.command({ type: 'set-time-limits', ...DEFAULT_TIME_LIMITS, timerMode: 'strict' }).catch(() => {}); }}>Use default limits</ActionButton>}
     </>}
   </View>;
 }

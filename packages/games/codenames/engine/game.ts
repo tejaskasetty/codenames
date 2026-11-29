@@ -1,4 +1,5 @@
 import { FIELD_NOTES } from '../wordpacks/field-notes';
+import { wordKey } from '../wordpacks/catalog';
 
 export type Team = 'red' | 'blue';
 export type Role = 'operative' | 'spymaster';
@@ -52,7 +53,8 @@ function shuffled<T>(items: readonly T[], random: () => number): T[] {
   return copy;
 }
 
-export function createGame(random: () => number = Math.random, startingTeam: Team = 'red'): GameState {
+export function createGame(random: () => number = Math.random, startingTeam: Team = 'red', words: readonly string[] = FIELD_NOTES): GameState {
+  if (words.length < 25 || new Set(words.map(wordKey)).size !== words.length) throw new RuleError('A board needs at least 25 distinct words.');
   const identities: Identity[] = shuffled([
     ...Array<Identity>(9).fill(startingTeam),
     ...Array<Identity>(8).fill(otherTeam(startingTeam)),
@@ -60,7 +62,7 @@ export function createGame(random: () => number = Math.random, startingTeam: Tea
   ], random);
   return {
     id: `field-${Math.floor(random() * 0xffffff).toString(36)}`,
-    cards: shuffled(FIELD_NOTES, random).slice(0, 25).map((word, i) => ({
+    cards: shuffled(words, random).slice(0, 25).map((word, i) => ({
       id: `card-${i}`, word, identity: identities[i], revealed: false,
     })),
     activeTeam: startingTeam, startingTeam, phase: 'clue', turn: 1,
@@ -161,9 +163,10 @@ export function applyAction(state: GameState, action: GameAction, role: Role): G
     const forms = clueWordForms(word);
     const conflict = state.cards.find(card => {
       if (card.revealed) return false;
-      const tableWord = card.word.trim().toUpperCase();
-      return word.includes(tableWord) || tableWord.includes(word) ||
-        [...clueWordForms(tableWord)].some(form => forms.has(form));
+      // Official and custom packs include compounds such as ICE CREAM.
+      const parts = [wordKey(card.word), ...card.word.toUpperCase().replace(/['’]/g, '').split(/[^A-Z]+/).filter(Boolean)];
+      return parts.some(tableWord => word.includes(tableWord) || tableWord.includes(word) ||
+        [...clueWordForms(tableWord)].some(form => forms.has(form)));
     });
     if (conflict) throw new RuleError(`Your clue cannot use “${conflict.word}”, part of it, or a common word form while that card is unrevealed.`);
     const carriedGuesses = state.guessBank[state.activeTeam];

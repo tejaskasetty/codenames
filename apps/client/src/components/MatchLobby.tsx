@@ -8,6 +8,7 @@ import { RoomVisibilitySettings } from './RoomVisibility';
 import { RoomInvitation } from './RoomInvitation';
 import { HostQueue } from './HostQueue';
 import { TimeLimitSettings } from './TimeLimitSettings';
+import { WordListSettings } from './WordListSettings';
 import { ActionButton, Label, RoomHeader, roomStyles as s } from './RoomUI';
 import { fonts, type Theme } from '../theme/tokens';
 
@@ -95,6 +96,7 @@ export function MatchLobby({ client, connection, theme: t, dark, onToggleTheme }
             <Text style={{ color: t.ink, fontFamily: fonts.serif, fontSize: 28 }}>Best of {room.bestOf}</Text>
             <Text style={[s.body, { color: t.secondary }]}>First to {room.winsNeeded} round wins · Chosen by the host</Text>
           </View>}
+          <WordListSettings client={client} connection={connection} theme={t}/>
           <TimeLimitSettings client={client} connection={connection} theme={t} onDirtyChange={setTimersDirty}/>
         </View>
         <View style={[s.panel, { width: compact ? '100%' : 310, backgroundColor: t.surface, borderColor: t.line }]}>
